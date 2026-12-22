@@ -103,11 +103,11 @@ small{display:block;color:var(--muted);font-size:11px}
 .photo-counter:empty{display:none}
 header{justify-content:space-between}
 .profile .gallery{margin-inline:-14px;border-radius:0}.profile .slide{height:var(--photo-height,68vh);aspect-ratio:auto;max-height:none}.gallery{position:relative}.profile .slide{background:#11182a}
-.profile .slide .original{position:absolute;inset:0;height:100%;width:100%;object-fit:contain;opacity:0;transition:opacity .24s ease}
-.profile .slide .original.ready{opacity:1}
+.profile .slide .intermediate,.profile .slide .original{position:absolute;inset:0;height:100%;width:100%;object-fit:contain;opacity:0;transition:opacity .24s ease}
+.profile .slide .intermediate.ready,.profile .slide .original.ready{opacity:1}
 .profile .slide .preview{position:absolute;inset:0;height:100%;width:100%;object-fit:cover;filter:blur(14px) brightness(.8);transform:scale(1.08)}
 .profile .slide:has(.original:not(.ready)):after{content:"";position:absolute;z-index:1;left:calc(50% - 14px);top:calc(50% - 14px);width:28px;height:28px;border:2px solid #ffffff55;border-top-color:white;border-radius:100%;animation:sync-spin 1s linear infinite;pointer-events:none}
-.profile .slide:has(.original[data-failed]):after{display:none}
+.profile .slide:has(.original[data-failed],.intermediate.ready):after{display:none}
 .profile .slide video{position:relative;visibility:hidden;object-fit:contain}
 .profile .slide video.ready{visibility:visible}
 .video-status{position:absolute;z-index:1;top:44%;left:50%;translate:-50% -50%;width:max-content;max-width:calc(100% - 32px);display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;padding:8px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);font-size:13px;text-align:center}
@@ -184,13 +184,14 @@ if (slides && dots.length) {
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function mediaBlob(path, signal) {
-  for (let attempt = 0; attempt < 75; attempt++) {
+  const thumbnail = String(path).includes("kind=thumb");
+  for (let attempt = 0; attempt < 80; attempt++) {
     const response = await fetch(path, {signal});
     if (response.status === 202) {
-      await pause(150);
+      await pause(!thumbnail && attempt < 6 ? 45 : 150);
       continue;
     }
-    if (!response.ok) throw Error('Медиа недоступно');
+    if (response.status === 204 || !response.ok) throw Error('Медиа недоступно');
     return response.blob();
   }
   throw Error('Telegram долго загружает медиа');
@@ -552,7 +553,7 @@ document.querySelectorAll('video[data-video]').forEach(video => {
   const status = slide.querySelector('.video-status');
   const statusText = status.querySelector('span');
   const retry = status.querySelector('button');
-  let userPaused = false;
+  let userPaused = false, rebuffering = false;
   let retries = 0, attempt = 0, resumeAt = 0, retryReady = false;
   function showVideoStatus(loading, failed = false) {
     status.hidden = !loading && !failed;
@@ -591,7 +592,7 @@ document.querySelectorAll('video[data-video]').forEach(video => {
     if (video.error) return;
     if (video.dataset.started) return;
     const time = video.currentTime;
-    const required = Math.min(2, video.duration - time);
+    const required = Math.min(rebuffering ? 2 : .35, video.duration - time);
     const buffered = video.buffered;
     let ahead = 0;
     for (let i = 0; i < buffered.length; i++) {
@@ -630,14 +631,18 @@ document.querySelectorAll('video[data-video]').forEach(video => {
   });
   for (const event of ['timeupdate', 'durationchange']) video.addEventListener(event, updateProgress);
   for (const event of ['play', 'pause', 'ended']) video.addEventListener(event, updatePlayback);
-  for (const event of ['progress', 'canplay', 'seeked']) video.addEventListener(event, playBuffered);
+  for (const event of ['loadeddata', 'progress', 'canplay', 'seeked']) video.addEventListener(event, playBuffered);
   video.addEventListener('waiting', () => {
     if (video.paused) return;
+    rebuffering = true;
     video.pause();
     delete video.dataset.started;
     playBuffered();
   });
-  video.addEventListener('playing', () => video.classList.add('ready'));
+  video.addEventListener('playing', () => {
+    rebuffering = false;
+    video.classList.add('ready');
+  });
   video.addEventListener('emptied', () => video.classList.remove('ready'));
   video.addEventListener('loadedmetadata', () => {
     if (resumeAt > 0 && resumeAt < video.duration) video.currentTime = resumeAt;
@@ -679,8 +684,9 @@ const watch = document.querySelector('#watch');
 async function watchState() {
   if (!watch) return;
   const journal = watch.dataset.journal === 'true';
+  const checking = watch.dataset.checking === 'true';
   while (true) {
-    await pause(journal ? 700 : 180);
+    await pause(journal ? 700 : checking ? 65 : 130);
     try {
       const state = await (await fetch(watch.dataset.url)).json();
       if (!journal && swipeInProgress) continue;
@@ -696,7 +702,7 @@ async function watchState() {
         if (state.active) continue;
       }
       if (state.revision !== Number(watch.dataset.revision) ||
-          (!journal && state.active !== (watch.dataset.auto === 'true'))) location.reload();
+          (!journal && (state.checking !== checking || state.active !== (watch.dataset.auto === 'true')))) location.reload();
       if (journal) break;
     } catch {}
   }
@@ -771,6 +777,14 @@ def media_kind(message):
     if getattr(message, "video", None):
         return "video"
     return ""
+
+
+def preview_size(photo):
+    sizes = [(max(size.w, size.h), size.type) for size in getattr(photo, "sizes", []) or []
+             if getattr(size, "w", 0) and getattr(size, "h", 0)]
+    if not sizes or max(sizes)[0] < 800:
+        return None
+    return next((kind for width, kind in sorted(sizes) if 300 <= width <= 640), None)
 
 
 def profile_digest(captions, media_hashes):
@@ -855,13 +869,20 @@ class Helper:
         self.auto_feedback_until = 0
         self.auto_feedback = ""
         self.auto_check = None
+        self.manual_profile = None
+        self.caption_index = {}
+        self.caption_version = -1
+        self.auto_deadline = 0
         self.auto_send = None
         self.auto_revision = None
         self.auto_retry_at = None
+        self.auto_retrying = False
         self.composing = False
         self.notice = ""
         self.media_cache = OrderedDict()
         self.video_blocks = OrderedDict()
+        self.video_starts = {}
+        self.profile_slots = asyncio.Semaphore(3)
         self.video_origin = ''
         self.jobs = {}
         self.media_slots = asyncio.Semaphore(3)
@@ -916,6 +937,10 @@ class Helper:
             return
         newest = not self.recent or message_id >= max(self.recent)
         self.recent[message_id] = message
+        if newest and not message.out and media_kind(message) == "video":
+            document = message.video
+            if (document.id, 0) not in self.video_blocks and document.id not in self.video_starts:
+                self.video_starts[document.id] = get_running_loop().create_task(self.warm_video(document))
         if newest and not message.out and media_kind(message) == "photo":
             cached = self.media_cache.get((message_id, "photo"))
             if not cached or not cached[0]:
@@ -1065,6 +1090,20 @@ class Helper:
     def is_deleted(self, message_id):
         return self.db.execute("SELECT 1 FROM deleted WHERE message_id = ?", (message_id,)).fetchone()
 
+    def matching_captions(self, caption):
+        # Normalize the journal once per change, before fetching any photo bytes.
+        if self.caption_version != self.db.total_changes:
+            index = {}
+            for key, text in self.db.execute("SELECT fingerprint, caption FROM journal_profiles WHERE status = 'sent'"):
+                normalized, location = comparable_caption(text)
+                index.setdefault(normalized, []).append((key, text, location))
+            self.caption_index = index
+            self.caption_version = self.db.total_changes
+        normalized, location = comparable_caption(caption)
+        for key, text, stored_location in self.caption_index.get(normalized, ()):
+            if location == stored_location or (location and stored_location and "📍" in (location, stored_location)):
+                yield key, text
+
     async def profile_fingerprints(self, group):
         captions = [item.raw_text or "" for item in group]
         media_hashes = []
@@ -1079,17 +1118,8 @@ class Helper:
         key = profile_digest(captions, media_hashes)
         if self.choice(key) is not None:
             return key, []
-        caption = "\n".join(captions)
-        normalized, location = comparable_caption(caption)
         matches = []
-        for stored_key, stored_caption in self.db.execute(
-                "SELECT fingerprint, caption FROM journal_profiles WHERE status = 'sent'"):
-            stored_normalized, stored_location = comparable_caption(stored_caption)
-            if stored_normalized != normalized:
-                continue
-            if location != stored_location and not (
-                    location and stored_location and "📍" in (location, stored_location)):
-                continue
+        for stored_key, stored_caption in self.matching_captions("\n".join(captions)):
             if any(profile_digest(parts, media_hashes) == stored_key
                    for parts in caption_parts(stored_caption, captions)):
                 matches.append(stored_key)
@@ -1112,12 +1142,21 @@ class Helper:
 
     async def fetch_media(self, message_id, mode, message):
         lookup = (message_id, mode)
-        slots = self.viewer_slots if mode == 'original' else self.media_slots
+        slots = self.media_slots
+        if mode == "original":
+            slots = self.viewer_slots
+        elif mode == "photo" and message and self.latest() and (
+                self.latest().id == message_id or
+                (message.grouped_id and message.grouped_id == self.latest().grouped_id)):
+            slots = self.profile_slots
         async with slots:
             try:
                 item = message or self.recent.get(message_id) or await self.client.get_messages(self.bot, ids=message_id)
                 kind = media_kind(item) if item else ""
-                if mode == "thumb" and kind:
+                if mode == "preview" and kind == "photo":
+                    size = preview_size(item.photo)
+                    result = (await item.download_media(bytes, thumb=size), "image/jpeg") if size else (None, "")
+                elif mode == "thumb" and kind:
                     data = await item.download_media(bytes, thumb=0)
                     if data and not self.is_deleted(message_id):
                         with self.db:
@@ -1144,7 +1183,20 @@ class Helper:
             message = await self.client.get_messages(self.bot, ids=message_id)
         return message.video if message and not message.out else None
 
+    async def warm_video(self, document):
+        # Share the first range with the player if it opens during prefetch.
+        try:
+            async for _ in self.video_chunks(document, 0, VIDEO_BLOCK - 1):
+                pass
+        except Exception:
+            pass  # The player will request the range normally.
+        finally:
+            self.video_starts.pop(document.id, None)
+
     async def video_chunks(self, document, offset, end):
+        startup = self.video_starts.get(document.id)
+        if offset == 0 and startup and startup is not asyncio.current_task():
+            await asyncio.shield(startup)
         # Keep the Telegram iterator and its download connection open across the range.
         while offset <= end:
             cached = self.video_blocks.get((document.id, offset))
@@ -1176,7 +1228,8 @@ class Helper:
         if cached and cached[0]:
             self.media_cache.move_to_end(lookup)
             return cached
-        return await self.schedule_media(message_id, mode, message)
+        # A stale repeat check may be cancelled while the viewer still needs this download.
+        return await asyncio.shield(self.schedule_media(message_id, mode, message))
 
     def inspect(self, include_key=True):
         top, group, buttons, _ = self.read()
@@ -1356,7 +1409,23 @@ class Helper:
         return choice
 
     async def repeat_choice(self, group):
+        caption = "\n".join(item.raw_text or "" for item in group)
+        if not any(self.matching_captions(caption)):
+            return "", []
         return await self.profile_fingerprints(group)
+
+    def checking_repeat(self):
+        if not self.auto or self.composing:
+            return False
+        top, group, _, _, profile = self.inspect(include_key=False)
+        if not profile or self.manual_profile == top.id or self.sent(top):
+            return False
+        if not any(re.search(r"[^\W_]", item.raw_text or "") for item in group):
+            return False
+        return (not self.history_ready or self.auto_revision != (self.current_revision(), self.sync_version)
+                or self.auto_check is not None or self.auto_retry_at is not None
+                or bool(self.auto_send and not self.auto_send.done())
+                or self.waiting == top.id or bool(self.was_auto_replied(top.id)))
 
     async def auto_reply(self, top, group, button, key):
         try:
@@ -1377,6 +1446,8 @@ class Helper:
         top, group, buttons, _, profile = self.inspect(include_key=False)
         if not top or self.waiting == top.id or self.sent(top) or self.was_auto_replied(top.id):
             return
+        if profile and self.manual_profile == top.id:
+            return
         if not profile:
             button = self.ad_button(group, buttons)
             if button:
@@ -1388,18 +1459,29 @@ class Helper:
         retry_due = self.auto_retry_at is not None and time.monotonic() >= self.auto_retry_at
         if self.auto_revision != revision or retry_due:
             if self.auto_check and not self.auto_check.done():
-                return
+                self.auto_check.cancel()
+            self.auto_retrying = self.auto_revision == revision and retry_due
+            self.auto_deadline = time.monotonic() + 8
             self.auto_revision = revision
             self.auto_retry_at = None
             self.auto_check = get_running_loop().create_task(self.repeat_choice(group))
             return
-        if not self.auto_check or not self.auto_check.done():
+        if not self.auto_check:
+            return
+        if not self.auto_check.done():
+            if time.monotonic() >= self.auto_deadline:
+                self.auto_check.cancel()
+                self.auto_check = None
+                self.notice = "Проверка заняла слишком много времени. Анкету можно оценить вручную."
             return
         check, self.auto_check = self.auto_check, None
         try:
             key, matches = check.result()
         except ProfilePhotoUnavailable:
-            self.auto_retry_at = time.monotonic() + 5
+            if not self.auto_retrying:
+                self.auto_retry_at = time.monotonic() + 0.6
+            else:
+                self.notice = "Не удалось проверить повтор. Анкету можно оценить вручную."
             return
         except Exception:
             return
@@ -1515,7 +1597,9 @@ class Page(BaseHTTPRequestHandler):
             else:
                 revision = app.current_revision()
                 status = app.auto
-            return self.send(json.dumps({"revision": revision, "active": status, "history": app.history_status()}), "application/json")
+            checking = "journal" not in params and app.checking_repeat()
+            return self.send(json.dumps({"revision": revision, "active": status, "checking": checking,
+                                         "history": app.history_status()}), "application/json")
         if url.path == BASE + "/media":
             try:
                 params = parse_qs(url.query)
@@ -1523,8 +1607,12 @@ class Page(BaseHTTPRequestHandler):
                 mode = params["kind"][0]
             except (KeyError, ValueError):
                 return self.send("", code=400)
-            if mode not in {"photo", "thumb", "original"} or message_id <= 0:
+            if mode not in {"photo", "thumb", "original", "preview"} or message_id <= 0:
                 return self.send("", code=400)
+            if mode == "preview" and (message_id, "photo") in app.media_cache:
+                original, _ = app.media_cache[(message_id, "photo")]
+                if original:
+                    return self.send("", code=204)
             if mode == "thumb":
                 if app.is_deleted(message_id):
                     return self.send("", code=404)
@@ -1552,16 +1640,22 @@ class Page(BaseHTTPRequestHandler):
             actions, _ = app.manual_actions(group, buttons, key)
             caption = "\n".join(m.raw_text for m in group)
             searching = is_search_status(top)
-            if searching:
+            checking = app.checking_repeat()
+            if checking:
+                content = '<p role=status>Проверяем анкету по журналу…</p>'
+            elif searching:
                 content = '<p role=status>Бот ищет анкету…</p>'
             elif key:
+                if app.auto:
+                    # Once offered for manual input this card cannot be reclaimed by a late journal sync.
+                    app.manual_profile = top.id
                 content = self.gallery(photos, caption)
             else:
                 content = self.gallery(photos)
                 content += self.profile_caption(caption) if caption else "<p>Ожидание сообщения от бота.</p>"
             footer = ""
             swipe = ""
-            if top and top.id != app.waiting and not app.sent(top) and not app.composing:
+            if not checking and top and top.id != app.waiting and not app.sent(top) and not app.composing:
                 controls = {}
                 for action, label in actions:
                     reaction = emoji(label)
@@ -1580,7 +1674,7 @@ class Page(BaseHTTPRequestHandler):
 </div>"""
                 footer += """<div class=actions><button name=action value=cancel_message form=profile-form>Закрыть</button>
 <button class=send name=action value=send_message form=profile-form>Отправить текст</button></div>"""
-            elif key and actions and top.id != app.waiting and not app.sent(top):
+            elif not checking and key and actions and top.id != app.waiting and not app.sent(top):
                 message = (f'<button form=profile-form name=action value=compose aria-label="Написать сообщение">{MESSAGE_COMMAND}</button>'
                            )
                 footer += f'<div class=extras>{message}<button form=profile-form name=action value=sleep aria-label="Остановить просмотр анкет">{glyph("sleep")}</button></div>'
@@ -1600,7 +1694,7 @@ class Page(BaseHTTPRequestHandler):
 Автопропуск <span class=switch aria-hidden=true></span></button>
 <button class=icon form=profile-form name=action value=refresh aria-label="Обновить" title="Обновить">{glyph("refresh")}</button>
 </div>"""
-            watch = f'<span hidden id=watch data-url="{BASE}/state" data-revision="{app.current_revision()}" data-auto="{checked}"></span>' if waiting else ""
+            watch = f'<span hidden id=watch data-url="{BASE}/state" data-revision="{app.current_revision()}" data-auto="{checked}" data-checking="{str(checking).lower()}"></span>' if waiting else ""
             feedback = reaction = ""
             if time.monotonic() < app.auto_feedback_until:
                 reaction, app.auto_feedback = app.auto_feedback, ""
@@ -1714,6 +1808,9 @@ class Page(BaseHTTPRequestHandler):
             source = f"{BASE}/media?id={item.id}&amp;kind={kind}"
             if kind == "photo":
                 preview = Page.preview(item, item.photo)
+                if preview_size(item.photo):
+                    preview += (f'<img class=intermediate data-media="{BASE}/media?id={item.id}&amp;kind=preview" '
+                                'alt="" aria-hidden=true>')
                 items.append(f'<button type=button class=slide data-open aria-label="Открыть {label.lower()}">'
                              f'{preview}<img class=original data-media="{source}" alt="{label}" draggable=false></button>')
             else:
@@ -1762,6 +1859,7 @@ class Page(BaseHTTPRequestHandler):
                 if app.composing:
                     raise RuntimeError("Завершите ввод сообщения")
                 app.auto = True
+                app.manual_profile = None
                 app.auto_revision = None
                 app.notice = "Автопропуск повторов включён."
             elif action == "stop":
@@ -1779,7 +1877,7 @@ class Page(BaseHTTPRequestHandler):
                 app.notice = "Команда 💤 отправлена."
             else:
                 top, group, buttons, _, key = app.inspect(include_key=False)
-                if ((top.id if top else 0) != int(form["id"][0]) or
+                if (app.checking_repeat() or (top.id if top else 0) != int(form["id"][0]) or
                         app.current_revision() != int(form["revision"][0])):
                     raise RuntimeError("Чат обновился. Проверьте новое сообщение")
                 if action == "compose":
@@ -1964,7 +2062,8 @@ def main(prompt=input, secret_prompt=None, on_ready=None, data_dir=None, should_
         app.subscribe()
         app.request_history()
         with video_http(app), HTTPServer(("127.0.0.1", 0 if on_ready else 8765), Page) as server:
-            server.timeout = 0.02
+            # Let Telethon process network traffic while waiting for the next UI poll.
+            server.timeout = 0
             next_auto = 0
             reported_auto = False
             url = f"http://127.0.0.1:{server.server_port}{BASE}"
@@ -1988,7 +2087,7 @@ def main(prompt=input, secret_prompt=None, on_ready=None, data_dir=None, should_
                 now = time.monotonic()
                 if app.auto and now >= next_auto:
                     was_auto = app.auto
-                    next_auto = now + 0.4
+                    next_auto = now + 0.06
                     try:
                         app.tick()
                     except Exception as exc:
@@ -1996,7 +2095,7 @@ def main(prompt=input, secret_prompt=None, on_ready=None, data_dir=None, should_
                         app.notice = f"Остановлено. Проверьте чат. {exc}"
                     if was_auto and not app.auto and on_auto_stopped:
                         on_auto_stopped("Откройте приложение, чтобы продолжить просмотр.")
-                get_running_loop().run_until_complete(asyncio.sleep(0.01))
+                get_running_loop().run_until_complete(asyncio.sleep(0.015))
 
 
 if __name__ == "__main__":
