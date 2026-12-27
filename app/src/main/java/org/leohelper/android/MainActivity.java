@@ -45,7 +45,10 @@ public final class MainActivity extends Activity {
     private String baseUrl;
     private volatile boolean closing;
     private boolean bound;
-    private long checkedUpdatesAt;
+    private final Runnable periodicUpdateCheck = () -> checkUpdates(false);
+    private boolean checkingUpdates;
+    private boolean explicitUpdateCheck;
+    private long nextUpdateCheck;
     private String promptedVersion;
     private boolean resumed;
     private HelperService helper;
@@ -89,6 +92,10 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String target = request.getUrl().toString();
                 if (baseUrl == null) return true;
+                if (request.isForMainFrame() && target.equals(baseUrl + "/updates")) {
+                    checkUpdates(true);
+                    return true;
+                }
                 if (target.equals(baseUrl + "/csv")) {
                     Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                     save.addCategory(Intent.CATEGORY_OPENABLE);
@@ -120,15 +127,23 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         updateHandler.post(updateDownloadCheck);
-        checkUpdates();
+        boolean fromNotification = "org.leohelper.android.CHECK_UPDATE".equals(getIntent().getAction());
+        if (fromNotification) getIntent().setAction(null);
+        checkUpdates(fromNotification);
         if (baseUrl == null) return;
         String visible = panel.getUrl();
         if ((baseUrl + "/journal").equals(visible)) panel.loadUrl(visible);
         else panel.loadUrl(baseUrl);
     }
 
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+    }
+
     @Override protected void onPause() {
         resumed = false;
+        updateHandler.removeCallbacks(periodicUpdateCheck);
         updateHandler.removeCallbacks(updateDownloadCheck);
         super.onPause();
     }
@@ -159,7 +174,7 @@ public final class MainActivity extends Activity {
             if (status == DownloadManager.STATUS_FAILED) {
                 clearPendingUpdate();
                 promptedVersion = null;
-                checkedUpdatesAt = 0;
+                nextUpdateCheck = 0;
                 showToast("Не удалось скачать обновление");
             } else if (status != DownloadManager.STATUS_SUCCESSFUL) {
                 updateHandler.postDelayed(updateDownloadCheck, 1000);
@@ -169,10 +184,12 @@ public final class MainActivity extends Activity {
                     Uri.parse("package:" + getPackageName())), INSTALL_ACCESS);
             } else {
                 Uri apk = manager.getUriForDownloadedFile(id);
-                clearPendingUpdate();
                 if (apk == null) throw new IllegalStateException("Download URI is unavailable");
-                startActivity(new Intent(Intent.ACTION_INSTALL_PACKAGE, apk)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                Intent install = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(apk, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(install);
+                clearPendingUpdate();
             }
         } catch (RuntimeException error) {
             clearPendingUpdate();
@@ -184,28 +201,51 @@ public final class MainActivity extends Activity {
         getPreferences(MODE_PRIVATE).edit().remove(PENDING_UPDATE).apply();
     }
 
-    private void checkUpdates() {
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (checkedUpdatesAt != 0 && now - checkedUpdatesAt < 15 * 60 * 1000) return;
-        checkedUpdatesAt = now;
+    private void checkUpdates(boolean explicit) {
+        if (closing || !resumed || isFinishing()) return;
+        updateHandler.removeCallbacks(periodicUpdateCheck);
+        explicitUpdateCheck |= explicit;
+        if (checkingUpdates) return;
+        long remaining = nextUpdateCheck - android.os.SystemClock.elapsedRealtime();
+        if (!explicitUpdateCheck && remaining > 0) {
+            updateHandler.postDelayed(periodicUpdateCheck, remaining);
+            return;
+        }
+        checkingUpdates = true;
+        if (explicitUpdateCheck) showToast("Проверяем обновления…");
         new Thread(() -> {
             try {
                 ReleaseUpdates.Release release = ReleaseUpdates.latest(this);
-                if (release == null) return;
-                runOnUiThread(() -> {
-                    ReleaseUpdates.notifyOnce(this, release);
-                    if (closing || !resumed || release.version.equals(promptedVersion) ||
-                        getPreferences(MODE_PRIVATE).getLong(PENDING_UPDATE, 0) > 0) return;
-                    promptedVersion = release.version;
-                    new AlertDialog.Builder(this).setTitle("Доступен LeoHelper " + release.version)
-                        .setMessage("Скачать APK с GitHub?")
-                        .setPositiveButton("Скачать APK", (dialog, which) -> downloadUpdate(release))
-                        .setNegativeButton("Позже", null).show();
-                });
+                runOnUiThread(() -> finishUpdateCheck(release, false));
             } catch (Exception networkFailure) {
-                runOnUiThread(() -> checkedUpdatesAt = 0);
+                runOnUiThread(() -> finishUpdateCheck(null, true));
             }
         }, "leo-update-check").start();
+    }
+
+    private void finishUpdateCheck(ReleaseUpdates.Release release, boolean failed) {
+        checkingUpdates = false;
+        if (closing || isFinishing() || !resumed) return;
+        boolean explicit = explicitUpdateCheck;
+        explicitUpdateCheck = false;
+        long delay = failed ? 60_000L : 15 * 60_000L;
+        nextUpdateCheck = android.os.SystemClock.elapsedRealtime() + delay;
+        updateHandler.postDelayed(periodicUpdateCheck, delay);
+        if (release == null) {
+            if (explicit) showToast(failed ? "Нет связи с GitHub. Повторим через минуту."
+                                         : "Установлена последняя версия");
+            return;
+        }
+        if (getPreferences(MODE_PRIVATE).getLong(PENDING_UPDATE, 0) > 0) {
+            if (explicit) showToast("Обновление уже скачивается");
+            return;
+        }
+        if (!explicit && release.version.equals(promptedVersion)) return;
+        promptedVersion = release.version;
+        new AlertDialog.Builder(this).setTitle("Доступен LeoHelper " + release.version)
+            .setMessage("Скачать APK с GitHub?")
+            .setPositiveButton("Скачать APK", (dialog, which) -> downloadUpdate(release))
+            .setNegativeButton("Позже", null).show();
     }
 
     private void prepareNotifications() {
@@ -293,7 +333,9 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        panel.evaluateJavascript("(function(){const d=document.querySelector('#lightbox[open]');"
+        panel.evaluateJavascript("(function(){const v=document.querySelector('.video.expanded');"
+            + "if(v){v.classList.remove('expanded');return true;}"
+            + "const d=document.querySelector('#lightbox[open]');"
             + "if(!d)return false;d.close();return true;})()", closed -> {
             if ("true".equals(closed)) return;
             if (panel.canGoBack()) panel.goBack();

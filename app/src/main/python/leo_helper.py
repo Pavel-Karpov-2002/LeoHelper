@@ -95,7 +95,9 @@ small{display:block;color:var(--muted);font-size:11px}
 .delete{background:none;border:0;min-width:32px;color:var(--muted);padding:0 3px}
 #lightbox{border:0;background:#0b1023;color:white;max-width:none;max-height:none;width:100%;height:100%;margin:0;padding:0}
 #lightbox::backdrop{background:#0b1023}
-.zoom-area{width:100%;height:100%;overflow:hidden;touch-action:none}
+.zoom-area{position:relative;width:100%;height:100%;overflow:hidden;touch-action:none}
+#lightbox .neighbor{position:absolute;inset:0;pointer-events:none;background:#0b1023}
+#lightbox .photo-counter,#lightbox button{z-index:1}
 #lightbox video{display:block;width:100%;height:100%;object-fit:contain}
 #lightbox [hidden]{display:none}
 #lightbox img{display:block;width:100%;height:100%;object-fit:contain;user-select:none}
@@ -109,7 +111,17 @@ header{justify-content:space-between}
 .profile .slide:has(.original:not(.ready)):after{content:"";position:absolute;z-index:1;left:calc(50% - 14px);top:calc(50% - 14px);width:28px;height:28px;border:2px solid #ffffff55;border-top-color:white;border-radius:100%;animation:sync-spin 1s linear infinite;pointer-events:none}
 .profile .slide:has(.original[data-failed],.intermediate.ready):after{display:none}
 .profile .slide video{position:relative;visibility:hidden;object-fit:contain}
-.profile .slide video.ready{visibility:visible}
+.profile .slide video.ready{visibility:visible;cursor:zoom-in}
+body:has(.video.expanded){overflow:hidden}
+.profile .slide.expanded video{position:fixed;inset:0;width:100%;height:100%;z-index:10;background:#080a10;cursor:zoom-out;touch-action:none}
+.gallery .slide.expanded .video-controls{position:fixed;top:max(10px,env(safe-area-inset-top));z-index:12}
+.profile .slide.expanded .video-status{position:fixed;z-index:12}
+.video-controls .collapse-video{display:none}
+.expanded .video-controls .collapse-video{display:grid}
+.slide .replay{display:grid;place-items:center;position:absolute;inset:0;margin:auto;width:64px;height:64px;z-index:2;border-radius:50%;background:#10141cdb;color:white}
+.slide .replay[hidden]{display:none}
+.slide.expanded .replay{position:fixed;z-index:11}
+.slide .replay svg{width:32px;height:32px}
 .video-status{position:absolute;z-index:1;top:44%;left:50%;translate:-50% -50%;width:max-content;max-width:calc(100% - 32px);display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;padding:8px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);font-size:13px;text-align:center}
 .video-status[hidden],.video-status button[hidden]{display:none}
 .video-status button{min-height:44px;padding:0 10px;color:var(--accent)}
@@ -199,22 +211,33 @@ async function mediaBlob(path, signal) {
 async function mediaUrl(path) {
   return URL.createObjectURL(await mediaBlob(path));
 }
-const thumbnails = new IntersectionObserver(entries => {
-  entries.filter(entry => entry.isIntersecting).forEach(({target: image}) => {
-    thumbnails.unobserve(image);
-    mediaUrl(image.dataset.media).then(url => {
-      image.addEventListener('load', () => image.classList.add('ready'), {once: true});
-      image.src = url;
-    }).catch(() => {
-      image.dataset.failed = '';
-    });
+const imageRequests = new WeakMap();
+function loadImage(image) {
+  thumbnails.unobserve(image);
+  if (imageRequests.has(image)) return imageRequests.get(image);
+  const request = mediaUrl(image.dataset.media).then(url => {
+    delete image.dataset.failed;
+    image.addEventListener('load', () => image.classList.add('ready'), {once: true});
+    image.src = url;
+    return url;
+  }).catch(() => {
+    imageRequests.delete(image);
+    image.dataset.failed = '';
+    return '';
   });
+  imageRequests.set(image, request);
+  return request;
+}
+const thumbnails = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (entry.isIntersecting) loadImage(entry.target);
+  }
 }, {rootMargin: '64px'});
 document.querySelectorAll('img[data-media]').forEach(image => thumbnails.observe(image));
 
 const galleryItems = slides ? [...slides.children] : [];
 function selectSlide(index) {
-  slides.scrollTo({left: index * slides.clientWidth, behavior: 'instant'});
+  slides.scrollTo({left: index * slides.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
 }
 
 const lightbox = document.querySelector('#lightbox');
@@ -226,6 +249,31 @@ let viewerRequest;
 const counter = lightbox.querySelector('output:not(.viewer-status)');
 let currentPhoto = 0, photoList = [], journalPhoto = false;
 let pageAnimation = null;
+const neighbor = document.createElement('img');
+neighbor.className = 'neighbor';
+neighbor.alt = '';
+neighbor.hidden = true;
+lightbox.append(neighbor);
+let dragDistance = 0;
+function dragPhoto(distance) {
+  const index = currentPhoto + (distance < 0 ? 1 : -1);
+  const target = photoList[index];
+  dragDistance = target ? distance : distance * .18;
+  zoom.style.transform = 'translateX(' + dragDistance + 'px)';
+  neighbor.hidden = !target || !distance;
+  if (neighbor.hidden) return;
+  const preview = target.closest('.slide')?.querySelector('.intermediate.ready') || target.closest('.slide')?.querySelector('.preview');
+  const source = target.naturalWidth ? target.src : preview?.src;
+  if (source && neighbor.src !== source) neighbor.src = source;
+  if (!source) neighbor.removeAttribute('src');
+  neighbor.style.transform = 'translateX(' + (distance - Math.sign(distance) * zoom.clientWidth) + 'px)';
+}
+function resetDrag() {
+  dragDistance = 0;
+  zoom.style.transform = '';
+  neighbor.hidden = true;
+  neighbor.removeAttribute('src');
+}
 let scale = 1, offsetX = 0, offsetY = 0, opened = 0;
 const fingers = new Map();
 let pinchStart = null;
@@ -249,7 +297,9 @@ function showPhoto(index) {
     URL.revokeObjectURL(full.src);
   }
   full.removeAttribute('src');
+  const preview = image.closest('.slide')?.querySelector('.intermediate.ready') || image.closest('.slide')?.querySelector('.preview');
   if (image.naturalWidth) full.src = image.src;
+  else if (preview?.src) full.src = preview.src;
   if (journalPhoto) {
     viewerRequest?.abort();
     viewerRequest = new AbortController();
@@ -271,41 +321,44 @@ function showPhoto(index) {
     }).catch(() => {
       if (lightbox.open && opened === token) mediaStatus.textContent = 'Медиа не загрузилось';
     });
-  } else if (!image.naturalWidth) {
-    const source = new URL(image.dataset.media, location.href);
-    source.searchParams.set('kind', 'photo');
-    mediaUrl(source).then(url => {
-      if (lightbox.open && opened === token) full.src = url;
-      else URL.revokeObjectURL(url);
-    }).catch(() => {});
+  } else {
+    if (!image.naturalWidth) {
+      loadImage(image).then(url => {
+        if (url && lightbox.open && opened === token) full.src = url;
+      });
+    }
+    for (const next of [photoList[index - 1], photoList[index + 1]]) {
+      if (next && !next.naturalWidth) loadImage(next);
+    }
   }
 }
 async function turnPhoto(index) {
-  if (pageAnimation || index < 0 || index >= photoList.length || index === currentPhoto) return;
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    showPhoto(index);
-    return;
-  }
-  const direction = index > currentPhoto ? 1 : -1;
+  if (pageAnimation) return;
+  const direction = index - currentPhoto;
+  const move = Boolean(photoList[index] && direction);
+  if (!move && !dragDistance) return;
+  if (move && !dragDistance) dragPhoto(-Math.sign(direction));
+  const destination = move ? -Math.sign(direction) * zoom.clientWidth : 0;
+  const options = {duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 210,
+                   easing:'cubic-bezier(.22,.75,.22,1)',fill:'forwards'};
+  const slideBy = (element, distance) => element.animate([
+    {transform:element.style.transform}, {transform:'translateX(' + distance + 'px)'}
+  ], options);
+  const other = neighbor.hidden ? null : slideBy(neighbor, move ? 0 : -Math.sign(dragDistance) * zoom.clientWidth);
+  const animation = pageAnimation = slideBy(zoom, destination);
   try {
-    pageAnimation = zoom.animate([
-      {transform:'translateX(0)',opacity:1},
-      {transform:'translateX(' + (-direction * 24) + '%)',opacity:0}
-    ], {duration:95,easing:'ease-in',fill:'forwards'});
-    await pageAnimation.finished;
-    if (!lightbox.open) return;
-    const outgoing = pageAnimation;
-    showPhoto(index);
-    pageAnimation = zoom.animate([
-      {transform:'translateX(' + (direction * 30) + '%)',opacity:0},
-      {transform:'translateX(0)',opacity:1}
-    ], {duration:165,easing:'ease-out'});
-    outgoing.cancel();
-    await pageAnimation.finished;
+    await animation.finished;
+    if (lightbox.open && move) {
+      showPhoto(index);
+      const slideIndex = galleryItems.indexOf(photoList[index].closest('.slide'));
+      if (slideIndex >= 0) selectSlide(slideIndex);
+    }
   } catch {
-    // Closing the viewer cancels any active slide transition.
+    // The viewer was closed during the transition.
   } finally {
-    if (pageAnimation) pageAnimation.cancel();
+    other?.cancel();
+    animation.cancel();
+    resetDrag();
     pageAnimation = null;
   }
 }
@@ -330,10 +383,10 @@ document.querySelectorAll('[data-open]').forEach(button => button.addEventListen
 zoom.addEventListener('pointerdown', event => {
   if (pageAnimation) return;
   zoom.setPointerCapture(event.pointerId);
-  const horizontalBound = zoom.clientWidth * (scale - 1) / 2;
+  if (dragDistance) resetDrag();
   const verticalBound = zoom.clientHeight * (scale - 1) / 2;
   fingers.set(event.pointerId, {x: event.clientX, y: event.clientY, startX: event.clientX,
-    startY: event.clientY, edge: Math.abs(offsetX) >= horizontalBound - 2,
+    startY: event.clientY, originX: offsetX,
     top: offsetY >= verticalBound - 2, moved: fingers.size > 0});
 
   if (fingers.size === 2) {
@@ -356,13 +409,20 @@ zoom.addEventListener('pointermove', event => {
     scale = Math.max(1, Math.min(5, pinchStart.scale * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, pinchStart.distance)));
     offsetX = pinchStart.offsetX + (a.x + b.x) / 2 - pinchStart.x;
     offsetY = pinchStart.offsetY + (a.y + b.y) / 2 - pinchStart.y;
-  } else if (!finger.pinched && finger.top && event.clientY - finger.startY > 12 &&
+  } else if (!dragDistance && !finger.pinched && finger.top && event.clientY - finger.startY > 12 &&
              event.clientY - finger.startY > Math.abs(event.clientX - finger.startX) * 1.3) {
     zoom.style.transform = 'translateY(' + (event.clientY - finger.startY) + 'px)';
     finger.dismiss = true;
-  } else if (fingers.size === 1 && scale > 1) {
-    offsetX += dx;
+  } else if (fingers.size === 1 && !finger.pinched && !finger.dismiss && (scale > 1 || photoList.length > 1)) {
+    const bound = zoom.clientWidth * (scale - 1) / 2;
+    const travel = event.clientX - finger.startX;
+    const proposed = finger.originX + travel;
+    offsetX = Math.max(-bound, Math.min(bound, proposed));
     offsetY += dy;
+    const excess = proposed - offsetX;
+    if (dragDistance || Math.abs(travel) > Math.abs(event.clientY - finger.startY) * 1.25) {
+      dragPhoto(excess);
+    }
   }
   drawZoom();
 });
@@ -379,13 +439,14 @@ function finishZoom(event) {
     return;
   }
   zoom.style.transition = '';
-  zoom.style.transform = '';
-  if (event.type !== 'pointerup' || finger.pinched) return;
-  if (finger.moved) {
-    if (!finger.dismiss && finger.edge && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.25)
-      turnPhoto(currentPhoto + (dx < 0 ? 1 : -1));
+  if (dragDistance) {
+    const commit = event.type === 'pointerup' && !finger.pinched && !finger.dismiss &&
+        Math.abs(dragDistance) >= Math.min(60, zoom.clientWidth * .16);
+    turnPhoto(currentPhoto - (commit ? Math.sign(dragDistance) : 0));
     return;
   }
+  zoom.style.transform = '';
+  if (event.type !== 'pointerup' || finger.pinched || finger.moved) return;
   const box = zoom.getBoundingClientRect();
   const part = (event.clientX - box.left) / box.width;
   if (part < .25) turnPhoto(currentPhoto - 1);
@@ -401,9 +462,17 @@ journalVideo.addEventListener('loadeddata', () => { mediaStatus.textContent = ''
 journalVideo.addEventListener('error', () => {
   if (journalVideo.hasAttribute('src')) mediaStatus.textContent = 'Видео не загрузилось';
 });
-lightbox.querySelector('button').addEventListener('click', () => lightbox.close());
+const closeViewer = lightbox.querySelector('button');
+closeViewer.addEventListener('click', () => lightbox.close());
+closeViewer.addEventListener('touchend', event => {
+  // A fling can suppress the next synthesized click in WebView.
+  event.preventDefault();
+  const touch = event.changedTouches[0];
+  if (closeViewer.contains(document.elementFromPoint(touch.clientX, touch.clientY))) lightbox.close();
+}, {passive: false});
 lightbox.addEventListener('close', () => {
   if (pageAnimation) pageAnimation.cancel();
+  resetDrag();
   opened++;
   viewerRequest?.abort();
   viewerRequest = null;
@@ -427,9 +496,9 @@ if (card) {
   const heart = document.querySelector(".like-pop");
   let gesture, preventClick = false, sending = false;
   card.addEventListener('pointerdown', event => {
-    if (sending || event.button !== 0 || !event.isPrimary) return;
+    if (sending || event.button !== 0 || !event.isPrimary || card.querySelector('.expanded')) return;
     preventClick = false;
-    if (event.target.closest('.dots,.profile-bio,.video-controls,.video-status button')) return;
+    if (event.target.closest('.dots,.profile-bio,.video-controls,.video-status button,.replay')) return;
     swipeInProgress = true;
     gesture = {id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, dragging: false};
   });
@@ -553,6 +622,13 @@ document.querySelectorAll('video[data-video]').forEach(video => {
   const status = slide.querySelector('.video-status');
   const statusText = status.querySelector('span');
   const retry = status.querySelector('button');
+  const replay = slide.querySelector('.replay');
+  const collapse = controls.querySelector('.collapse-video');
+  video.addEventListener('click', () => {
+    if (swipeInProgress) return;
+    slide.classList.toggle('expanded');
+  });
+  collapse.addEventListener('click', () => slide.classList.remove('expanded'));
   let userPaused = false, rebuffering = false;
   let retries = 0, attempt = 0, resumeAt = 0, retryReady = false;
   function showVideoStatus(loading, failed = false) {
@@ -562,7 +638,8 @@ document.querySelectorAll('video[data-video]').forEach(video => {
     statusText.textContent = failed ? 'Видео не загрузилось' : 'Загружаем видео…';
   }
   function updatePlayback() {
-    playback.dataset.playing = String(!video.paused || slide.classList.contains('is-buffering'));
+    replay.hidden = !video.ended;
+    playback.dataset.playing = String(!video.ended && (!video.paused || slide.classList.contains('is-buffering')));
     playback.setAttribute('aria-label', playback.dataset.playing === 'true' ? 'Пауза' : 'Воспроизвести');
   }
   function updateProgress() {
@@ -612,12 +689,23 @@ document.querySelectorAll('video[data-video]').forEach(video => {
     }
   }
   videoControllers.set(video, playBuffered);
+  function restart() {
+    userPaused = rebuffering = false;
+    delete video.dataset.started;
+    replay.hidden = true;
+    video.currentTime = 0;
+    playBuffered();
+  }
+  replay.addEventListener('click', restart);
+  video.addEventListener('ended', () => {
+    delete video.dataset.started;
+    slide.classList.remove('is-buffering');
+    showVideoStatus(false);
+    updatePlayback();
+  });
   playback.addEventListener('click', () => {
+    if (video.ended) return restart();
     userPaused = playback.dataset.playing === 'true';
-    if (!userPaused && video.ended) {
-      delete video.dataset.started;
-      video.currentTime = 0;
-    }
     playBuffered();
   });
   volume.addEventListener('click', () => {
@@ -630,10 +718,10 @@ document.querySelectorAll('video[data-video]').forEach(video => {
     updateProgress();
   });
   for (const event of ['timeupdate', 'durationchange']) video.addEventListener(event, updateProgress);
-  for (const event of ['play', 'pause', 'ended']) video.addEventListener(event, updatePlayback);
+  for (const event of ['play', 'pause', 'seeked']) video.addEventListener(event, updatePlayback);
   for (const event of ['loadeddata', 'progress', 'canplay', 'seeked']) video.addEventListener(event, playBuffered);
   video.addEventListener('waiting', () => {
-    if (video.paused) return;
+    if (video.paused || video.ended) return;
     rebuffering = true;
     video.pause();
     delete video.dataset.started;
@@ -675,6 +763,9 @@ document.querySelectorAll('video[data-video]').forEach(video => {
   });
   videoObserver.observe(video);
 });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') document.querySelector('.video.expanded')?.classList.remove('expanded');
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) visibleVideos.forEach(video => { delete video.dataset.started; });
   playVisible();
@@ -686,10 +777,11 @@ async function watchState() {
   const journal = watch.dataset.journal === 'true';
   const checking = watch.dataset.checking === 'true';
   while (true) {
-    await pause(journal ? 700 : checking ? 65 : 130);
+    await pause(journal ? 700 : checking ? 65 : watch.dataset.idle === "true" ? 850 : 130);
     try {
       const state = await (await fetch(watch.dataset.url)).json();
-      if (!journal && swipeInProgress) continue;
+      if (!journal && (swipeInProgress || lightbox.open || document.hidden ||
+                       document.querySelector('.video.expanded'))) continue;
       const banner = document.querySelector('#status');
       if (banner && state.history) {
         banner.hidden = false;
@@ -732,7 +824,7 @@ ICON_PATHS = {
 
 
 INSTAGRAM_MENTION = re.compile(
-    r"(?<![\w@])(?i:instagram|insta|inst|инстаграм|инста|ins)[^\S\n]*:"
+    r"(?<![\w@])(?i:(?:instagram|insta|inst|инстаграм|инста|ins)[^\S\n]*:|инста[^\S\n]+)"
     r"[^\S\n]*\*{0,2}[^\S\n]*(@?([A-Za-z0-9_](?:[A-Za-z0-9_.]{0,28}[A-Za-z0-9_])?))"
     r"(?![\w-]|\.+[\w-])"
 )
@@ -1572,6 +1664,7 @@ class Page(BaseHTTPRequestHandler):
 <label for=history-limit>Последние сообщения</label>
 <input id=history-limit name=history_limit type=number min=1 max="{MAX_HISTORY_LIMIT}" step=1 required value="{app.history_limit}">
 <button class=icon name=action value=refresh title="Обновить журнал" aria-label="Обновить журнал">{glyph("refresh")}</button></form>
+<a class=icon href="{BASE}/updates">Проверить обновления</a>
 <p role=alert {"" if app.journal_notice else "hidden"}>{ESC(app.journal_notice)}</p>
 <div role=status id=journal-progress{"" if app.journal_loading() else " hidden"}>{glyph("refresh")}
 <span>{ESC(app.history_status() or "Загружаем ответы…")}</span></div></div>"""))
@@ -1694,7 +1787,7 @@ class Page(BaseHTTPRequestHandler):
 Автопропуск <span class=switch aria-hidden=true></span></button>
 <button class=icon form=profile-form name=action value=refresh aria-label="Обновить" title="Обновить">{glyph("refresh")}</button>
 </div>"""
-            watch = f'<span hidden id=watch data-url="{BASE}/state" data-revision="{app.current_revision()}" data-auto="{checked}" data-checking="{str(checking).lower()}"></span>' if waiting else ""
+            watch = f'<span hidden id=watch data-url="{BASE}/state" data-revision="{app.current_revision()}" data-auto="{checked}" data-checking="{str(checking).lower()}" data-idle="{str(not waiting).lower()}"></span>' if not app.composing else ""
             feedback = reaction = ""
             if time.monotonic() < app.auto_feedback_until:
                 reaction, app.auto_feedback = app.auto_feedback, ""
@@ -1821,7 +1914,9 @@ class Page(BaseHTTPRequestHandler):
                              f'<button type=button data-playing=false aria-label="Воспроизвести">{glyph("play")}{glyph("pause")}</button>'
                              '<input class=video-progress type=range min=0 max=1 step=any value=0 aria-label="Позиция видео" disabled>'
                              f'<button type=button aria-pressed=true aria-label="Включить звук">{glyph("volume")}{glyph("volume-off")}</button>'
+                             f'<button type=button class=collapse-video aria-label="Свернуть видео">{glyph("close")}</button>'
                              '</div>'
+                             f'<button type=button class=replay hidden aria-label="Смотреть снова">{glyph("refresh")}</button>'
                              '<div class=video-status data-loading=true><span role=status>Загружаем видео…</span>'
                              '<button type=button hidden>Повторить</button></div></div>')
             state = "true" if index == 0 else "false"

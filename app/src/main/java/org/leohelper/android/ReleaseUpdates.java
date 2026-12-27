@@ -65,15 +65,58 @@ final class ReleaseUpdates {
 
     static Release latest(Context context) throws Exception {
         String installed = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
+        try {
+            return latestFromApi(installed);
+        } catch (Exception apiFailure) {
+            Log.w("LeoHelper", "Checking the GitHub release redirect after API failure", apiFailure);
+            return latestFromRedirect(installed);
+        }
+    }
+
+    private static Release latestFromRedirect(String installed) throws Exception {
+        String releases = "https://github.com/" + REPO + "/releases/";
+        HttpURLConnection connection = (HttpURLConnection) new URL(releases + "latest").openConnection();
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        connection.setConnectTimeout(6000);
+        connection.setReadTimeout(6000);
+        try {
+            int code = connection.getResponseCode();
+            String location = connection.getHeaderField("Location");
+            String prefix = releases + "tag/v";
+            if (code < 300 || code >= 400 || location == null || !location.startsWith(prefix)) {
+                throw new IllegalStateException("Missing GitHub release redirect");
+            }
+            String version = location.substring(prefix.length());
+            if (!version.matches(VERSION) || installed == null || !installed.matches(VERSION)
+                    || compareVersions(version, installed) <= 0) return null;
+            Release release = new Release(version, DOWNLOAD_BASE + "v" + version + "/LeoHelper-" + version + ".apk");
+            HttpURLConnection asset = (HttpURLConnection) new URL(release.url).openConnection();
+            try {
+                asset.setRequestMethod("HEAD");
+                asset.setConnectTimeout(6000);
+                asset.setReadTimeout(6000);
+                if (asset.getResponseCode() != 200) throw new IllegalStateException("Release APK unavailable");
+                return release;
+            } finally {
+                asset.disconnect();
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static Release latestFromApi(String installed) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(
             "https://api.github.com/repos/" + REPO + "/releases/latest").openConnection();
+        connection.setUseCaches(false);
+        connection.setRequestProperty("Cache-Control", "no-cache");
         connection.setRequestProperty("Accept", "application/vnd.github+json");
         connection.setRequestProperty("User-Agent", "LeoHelper-Android");
         connection.setConnectTimeout(6000);
         connection.setReadTimeout(6000);
         try {
             int code = connection.getResponseCode();
-            if (code == 404) return null;
             if (code != 200) throw new IllegalStateException("GitHub returned " + code);
             try (InputStream input = connection.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[4096];
@@ -133,7 +176,9 @@ final class ReleaseUpdates {
         }
         android.content.SharedPreferences prefs = context.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE);
         if (release.version.equals(prefs.getString("notifiedVersion", ""))) return;
-        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(release.url));
+        Intent intent = new Intent(context, MainActivity.class)
+            .setAction("org.leohelper.android.CHECK_UPDATE")
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(context, 30, intent,
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
@@ -154,7 +199,7 @@ final class ReleaseUpdates {
                     .setTitle(release.fileName()).setMimeType("application/vnd.android.package-archive")
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS,
-                        System.currentTimeMillis() + "/" + release.fileName());
+                        System.currentTimeMillis() + "-" + release.fileName());
                 return context.getSystemService(DownloadManager.class).enqueue(request);
             } catch (RuntimeException error) {
                 Log.w("LeoHelper", "Could not enqueue update download", error);
