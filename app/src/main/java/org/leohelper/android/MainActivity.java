@@ -334,7 +334,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         panel.evaluateJavascript("(function(){const v=document.querySelector('.video.expanded');"
-            + "if(v){v.classList.remove('expanded');return true;}"
+            + "if(v){v.querySelector('.collapse-video').click();return true;}"
             + "const d=document.querySelector('#lightbox[open]');"
             + "if(!d)return false;d.close();return true;})()", closed -> {
             if ("true".equals(closed)) return;
