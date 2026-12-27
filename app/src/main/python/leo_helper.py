@@ -36,32 +36,46 @@ VIDEO_BLOCK = 256 * 1024
 ESC = html.escape
 
 APP_CSS = """
-:root{color-scheme:light;--bg:#f5f2e7;--panel:#e9e6d8;--control:#e2e5d8;--ink:#202e28;--muted:#535d57;--line:#bfc4b9;--accent:#3b6855;--active:#fff;--heart:#24834d;--selected:#3b6855}
-[data-theme=dark]{color-scheme:dark;--bg:#302d28;--panel:#403c33;--control:#494539;--ink:#f2ead6;--muted:#d4cbb8;--line:#696552;--accent:#cfe49d;--active:#27301d;--heart:#8fdfa9;--selected:#587342}
-*{box-sizing:border-box} body{margin:0 auto;max-width:42rem;background:var(--bg);color:var(--ink);font:16px/1.4 Roboto,system-ui,sans-serif}
-main{padding:0 14px calc(var(--dock-height, 170px) + 12px);overflow-x:clip}
-header{display:flex;align-items:center;min-height:56px}
+:root{color-scheme:light;--bg:#fbfaf9;--panel:#efeeef;--control:#e9e9eb;--ink:#201f25;--muted:#65616c;--line:#dedde1;--accent:#007d6c;--active:#fff;--heart:#007f66;--no:#c32b51;--gutter:clamp(8px,2.6vw,16px);--major:clamp(56px,17vw,74px)}
+[data-theme=dark]{color-scheme:dark;--bg:#111216;--panel:#25262a;--control:#2b2c31;--ink:#fff;--muted:#b7b6c4;--line:#37383f;--accent:#8debd0;--active:#111216;--heart:#56efbd;--no:#ff7587}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:42rem;background:var(--bg);color:var(--ink);font:16px/1.4 Roboto,system-ui,sans-serif}
+main{padding:var(--gutter) var(--gutter) var(--dock-height,70px);overflow:clip}
+.journal{padding:18px clamp(15px,4.6vw,26px) calc(var(--dock-height,70px) + 10px)}
+header{display:flex;align-items:center;gap:4px;margin-bottom:12px}
+header h1{margin-right:auto}
 h1{font-size:30px;line-height:1.05;margin:0;letter-spacing:-.04em} h2{font-size:23px;line-height:1.18;margin:10px 0 4px}
 button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:transform .16s ease,filter .16s ease,background-color .16s ease} button:active,a:active{transform:scale(.94);filter:brightness(.83);transition-duration:.075s}
 button{font:inherit;color:inherit;background:var(--control);border:1px solid var(--line);border-radius:11px;cursor:pointer;min-height:44px}
 a{color:var(--accent);text-decoration:none} :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 svg{display:inline-block;flex:none;width:20px;height:20px;vertical-align:middle}
 .icon{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:44px;min-height:44px;padding:0 7px;font-size:13px;font-weight:700}
-#dock{position:fixed;z-index:2;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,42rem);padding:7px 12px max(7px,env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
-.dock-bottom,.toolbar,nav,.actions,.extras,.repeat,.person{display:flex;align-items:center;gap:7px}
-.dock-bottom{margin-top:6px} nav{flex:1;min-width:0}
-nav{gap:8px}
-nav a{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 8px;border-radius:14px;background:var(--panel);color:var(--ink);font-size:14px;font-weight:500}
-nav a svg{width:18px;height:18px}
-nav a[aria-current=page]{outline:1px solid var(--accent);outline-offset:-1px;color:var(--accent);font-weight:700}
-.dock-bottom>form button{border:0;border-radius:14px;background:var(--panel)}
-.toolbar{background:var(--panel);border-radius:11px;padding:0 3px 0 8px}
-.auto{display:flex;flex:1;align-items:center;justify-content:space-between;gap:8px;padding:0 6px;background:none;border:0;font-size:14px;font-weight:700;text-align:left}
-.switch{background:var(--line);width:42px;height:24px;border-radius:16px;position:relative}
-.switch:after{content:'';position:absolute;top:4px;left:4px;width:16px;height:16px;border-radius:50%;background:var(--panel);transition:transform .16s}
-.auto[aria-checked=true] .switch{background:var(--accent)} .auto[aria-checked=true] .switch:after{transform:translateX(18px);background:var(--active)}
-.notice{margin:4px 0 9px;color:var(--muted);font-size:13px}
-.gallery{overflow:hidden;border-radius:13px;background:var(--panel)}
+#dock{position:fixed;z-index:3;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,42rem);padding:0 var(--gutter) env(safe-area-inset-bottom);background:var(--bg)}
+nav,.actions,.person{display:flex;align-items:center;gap:7px}
+nav{display:grid;grid-template-columns:repeat(4,1fr);justify-items:center;min-height:clamp(58px,18vw,78px)}
+nav .icon{min-width:clamp(54px,16vw,72px);height:clamp(44px,12vw,52px);position:relative;background:none;border:0;border-radius:32px;color:var(--muted)}
+nav .icon svg,header .icon svg{width:26px;height:26px;stroke-width:1.75}
+nav .icon[aria-current=page]{color:var(--accent);background:var(--panel)}
+nav .auto[aria-checked=true]{color:var(--accent)}
+nav .auto[aria-checked=true]:after{content:"";position:absolute;top:5px;right:9px;width:7px;height:7px;border-radius:50%;background:currentColor}
+button:disabled{opacity:.5;cursor:default}
+.notice{margin:6px;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+#profile-form:has(.gallery) .notice{position:fixed;z-index:5;top:14%;left:50%;transform:translateX(-50%);width:max-content;max-width:88%;padding:9px 14px;border-radius:16px;background:#111216e8;color:white;pointer-events:none;text-align:center;margin:0}
+.profile{position:relative}
+.profile:not(:has(.gallery)){padding:8px}
+.profile>p[role=status]{display:grid;place-items:center;min-height:60vh;text-align:center;color:var(--muted)}
+.gallery{position:relative;overflow:hidden;border-radius:clamp(24px,8.7vw,40px);background:#15161a}
+.gallery:before{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:linear-gradient(#0e132133,transparent 17%,transparent 42%,#0a0a13c7 81%,#080912f5)}
+.profile .slide{height:var(--photo-height,75vh);aspect-ratio:auto;max-height:none;background:#15161a}
+button.slide:active{transform:none;filter:none}
+.ratings{position:absolute;z-index:2;bottom:0;left:0;right:0;display:flex;justify-content:space-evenly;align-items:center;padding:0 2% clamp(13px,5vw,22px);gap:1%}
+.ratings button{display:grid;place-items:center;color:#fff;border:1px solid #ffffff47;width:clamp(46px,13vw,56px);aspect-ratio:1;border-radius:50%;background:#ffffff0e;backdrop-filter:blur(16px);padding:0}
+.ratings button svg{width:50%;height:50%;stroke-width:1.8}
+.ratings [data-swipe]{width:var(--major);border-color:#ff778990;color:#ff7789}
+.ratings [data-swipe=right]{color:#5bf4bf;border-color:#5bf4bf90}
+.ratings .close{stroke-width:2.5}
+.ratings button:active{background:#ffffff30}
+.profile:has(.ratings){--action-height:calc(var(--major) + clamp(13px,5vw,22px))}
 .slides{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-inline:contain;scrollbar-width:none}
 .slides::-webkit-scrollbar{display:none}
 .slide{position:relative;display:block;flex:0 0 100%;min-width:0;width:100%;aspect-ratio:4/3;max-height:50vh;scroll-snap-align:start;scroll-snap-stop:always;background:var(--panel);border:0;border-radius:0;padding:0}
@@ -72,27 +86,49 @@ nav a[aria-current=page]{outline:1px solid var(--accent);outline-offset:-1px;col
 .dots button[aria-current=true]:after{background:white}
 .dots button svg{position:absolute;top:17px;left:50%;width:14px;height:14px;transform:translateX(-50%);filter:drop-shadow(0 1px 2px #000)}
 .caption{white-space:pre-wrap;overflow-wrap:anywhere} .profile p{margin:6px 0 0}
-.actions,.extras{flex-wrap:wrap;margin-top:6px}
-.actions button,.extras button:first-child{flex:1} .actions button,.extras button{padding:5px 8px}
-.actions svg{width:26px;height:26px}.actions .heart,.answer .heart{color:var(--heart)}.actions .down,.answer .down{color:var(--accent)} .extras button{min-width:52px}
+.actions{flex-wrap:wrap;margin-top:6px}
+.actions button{flex:1;padding:5px 8px}
 .composer{display:grid;gap:8px;margin-top:10px}
 .composer textarea{resize:vertical;width:100%;min-height:104px;padding:10px;border-radius:10px;border:1px solid var(--line);color:var(--ink);background:var(--panel);font:inherit}
-.send{background:var(--accent);color:var(--active);font-weight:650}
+button.send{background:var(--accent);color:var(--active);font-weight:650}
 .journal-sync{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.journal-sync form{display:flex;flex-wrap:wrap;align-items:center;gap:7px}.journal-sync label{font-size:12px}.journal-sync input{width:70px;min-height:44px;padding:4px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;font:inherit}.journal-sync button{padding:0 10px;font-size:14px}.journal-sync [role=status]{color:var(--muted);font-size:12px}.journal-sync [role=status] svg{animation:sync-spin 1s linear infinite;margin-right:5px}@keyframes sync-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.journal-sync [role=status] svg{animation:none}}
-.journal-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 10px}.journal-counts div{padding:7px 9px;background:var(--panel);border-radius:9px}.journal-counts dt{font-size:12px;color:var(--muted)}.journal-counts dd{margin:2px 0 0;font-size:20px;font-weight:700}.journal-counts svg{width:16px;height:16px}.journal-counts .heart{color:var(--heart)}.journal-counts .down{color:var(--accent)}
-.table-wrap{overflow-x:auto;border-radius:12px}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
-th{background:var(--panel);white-space:nowrap} th:first-child,td:first-child{padding-left:6px}
-.person{gap:6px}.person-text{min-width:0}.person strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-small{display:block;color:var(--muted);font-size:11px}
-.avatar{flex:0 0 34px;width:34px;height:38px;min-height:38px;overflow:hidden;padding:0;border:0;border-radius:7px;background:var(--panel)}
-.avatar img{display:block;width:100%;height:100%;object-fit:cover}
-.repeat{gap:3px}.segments{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.segments button{background:none;min-width:32px;min-height:40px;padding:0 4px;border:0;border-radius:0;color:var(--accent)}
-.segments button + button{border-left:1px solid var(--line)}
-.segments button[aria-pressed=true]{background:var(--selected);color:#fff}
-.delete{background:none;border:0;min-width:32px;color:var(--muted);padding:0 3px}
+.journal-tools{margin-bottom:10px}
+.journal-tools .journal-sync{padding:12px;background:var(--panel);border-radius:16px}
+.journal-sync a{padding:0;font-size:14px}
+.journal-sync p{margin:0}
+.journal-progress{color:var(--muted);font-size:14px;margin:6px 0}
+.journal-progress svg{animation:sync-spin 1s linear infinite}
+header .icon{background:none;color:var(--ink);border:0}
+header .icon[aria-expanded=true]{background:var(--panel);color:var(--accent)}
+.search-box{display:flex;align-items:center;gap:10px;background:var(--panel);padding:0 15px;min-height:48px;color:var(--muted);border-radius:16px}
+#journal-search{min-width:0;flex:1;min-height:44px;background:transparent;color:var(--ink);padding:0;border:0;font:inherit}
+#journal-search::placeholder{color:var(--muted)}
+.journal-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:14px 0 4px}
+.journal-counts button{display:flex;justify-content:center;align-items:center;gap:7px;background:var(--panel);border:0;border-radius:25px;font-size:14px;min-height:40px}
+.journal-counts button[aria-pressed=true]{background:var(--accent);color:var(--active);font-weight:600}
+.journal-counts svg{width:18px;height:18px}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+td{padding:11px 0;border-bottom:1px solid var(--line);vertical-align:middle}
+.person{gap:12px}
+.avatar{flex:none;width:clamp(48px,15vw,66px);aspect-ratio:1;display:grid;place-items:center;overflow:hidden;padding:0;border:0;border-radius:50%;background:var(--panel)}
+.avatar img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 30%}
+.person-text{min-width:0;flex:1;text-align:left;background:none;border:0;padding:0}
+.person-text strong,.person-text small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.person-text strong{font-size:17px}
+.person-text small{color:var(--muted);font-size:13px;margin-top:3px}
+.choice{display:grid;place-items:center;border:0;width:44px;height:44px;border-radius:50%;background:var(--panel);color:var(--muted)}
+[data-answer=liked] .choice{color:var(--heart)}
+[data-answer=disliked] .choice{color:var(--no)}
+.choice svg{width:24px;height:24px}
+.repeat{scroll-margin-bottom:var(--dock-height,70px);margin-top:12px;padding:12px 14px;border-radius:17px;background:var(--panel)}
+.repeat p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 10px}
+.repeat small{color:var(--muted);display:block;font-size:13px}
+.segments{display:flex;align-items:center;gap:6px;margin-top:10px;font-size:14px}
+.segments button{min-width:44px;background:var(--control);border-radius:50%;border:0}
+.segments button[aria-pressed=true]{background:var(--accent);color:var(--active)}
+.segments .delete{margin-left:auto;background:none;color:var(--no)}
+#journal-more{width:100%;margin-top:12px}
+@media(max-width:350px){.segments{flex-wrap:wrap}.person{gap:8px}}
 #lightbox{border:0;background:#0b1023;color:white;max-width:none;max-height:none;width:100%;height:100%;margin:0;padding:0}
 #lightbox::backdrop{background:#0b1023}
 .zoom-area{position:relative;width:100%;height:100%;overflow:hidden;touch-action:none}
@@ -103,9 +139,8 @@ small{display:block;color:var(--muted);font-size:11px}
 #lightbox img{display:block;width:100%;height:100%;object-fit:contain;user-select:none}
 .photo-counter{position:absolute;top:20px;left:16px;background:#141a34;color:white;padding:5px 9px;border-radius:10px}
 .photo-counter:empty{display:none}
-header{justify-content:space-between}
-.profile .gallery{margin-inline:-14px;border-radius:0}.profile .slide{height:var(--photo-height,68vh);aspect-ratio:auto;max-height:none}.gallery{position:relative}.profile .slide{background:#11182a}
-.profile .slide .intermediate,.profile .slide .original{position:absolute;inset:0;height:100%;width:100%;object-fit:contain;opacity:0;transition:opacity .24s ease}
+
+.profile .slide .intermediate,.profile .slide .original{position:absolute;inset:0;height:100%;width:100%;object-fit:cover;object-position:50% 40%;opacity:0;transition:opacity .24s ease}
 .profile .slide .intermediate.ready,.profile .slide .original.ready{opacity:1}
 .profile .slide .preview{position:absolute;inset:0;height:100%;width:100%;object-fit:cover;filter:blur(14px) brightness(.8);transform:scale(1.08)}
 .profile .slide:has(.original:not(.ready)):after{content:"";position:absolute;z-index:1;left:calc(50% - 14px);top:calc(50% - 14px);width:28px;height:28px;border:2px solid #ffffff55;border-top-color:white;border-radius:100%;animation:sync-spin 1s linear infinite;pointer-events:none}
@@ -135,13 +170,14 @@ body:has(.video.expanded){overflow:hidden}
 .video-progress::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(to right,var(--accent) var(--played,0%),var(--line) var(--played,0%))}
 .video-progress::-webkit-slider-thumb{appearance:none;width:12px;height:12px;margin-top:-4px;border-radius:50%;background:var(--accent)}
 .video-progress:disabled{opacity:.55;cursor:default}
-.profile-overlay{position:absolute;z-index:1;bottom:0;left:0;right:0;max-height:40%;color:white;background:linear-gradient(transparent,#101812e8 54%);padding:24px 16px 10px;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere}
-.profile-identity{padding-bottom:4px}
-.profile-identity h2{margin:0;color:#fff;font-weight:800;text-shadow:0 1px 7px #000}
-.profile-identity span{display:block;font-size:13px;color:#d2d5dc;margin-top:3px}
+.profile-overlay{position:absolute;z-index:1;bottom:var(--action-height,0px);left:0;right:0;padding:0 5.3% clamp(12px,4vw,20px);color:white;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;text-shadow:0 1px 5px #0008}
+.profile-identity h2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:0;font-size:clamp(28px,8.8vw,40px);font-weight:750;line-height:1.12;letter-spacing:-.04em}
+.profile-identity .age{font-weight:400}
+.profile-identity .city{display:flex;align-items:center;gap:4px;font-size:15px;margin-top:7px}
+.city svg{width:17px;height:17px}
 .profile-bio a{color:inherit;text-decoration:underline}
-.profile-bio{max-height:clamp(52px,16vh,135px);overflow:auto;padding:3px 0;font-size:15px;text-shadow:0 1px 5px #000;touch-action:pan-y;pointer-events:auto}
-.toolbar{flex:0 1 auto;min-width:0}.toolbar .auto{gap:5px;font-size:12px;white-space:nowrap}.toolbar .icon{min-width:34px;padding:0 4px}.toolbar .switch{width:34px;flex:none;height:22px}.toolbar .switch:after{width:14px;height:14px}.toolbar .auto[aria-checked=true] .switch:after{transform:translateX(12px)}
+.profile-bio{max-height:min(17vh,145px);overflow:auto;margin-top:8px;font-size:clamp(15px,4.1vw,18px);touch-action:pan-y;pointer-events:auto}
+@media(max-height:520px){:root{--major:48px}.ratings{padding-bottom:8px}.profile:has(.ratings){--action-height:56px}.profile-identity h2{font-size:23px}.profile-bio{max-height:42px}.profile-overlay{padding-bottom:6px}nav{min-height:48px}.profile-identity .city,.profile-bio{margin-top:3px}}
 #dock::before{content:"";position:absolute;bottom:100%;left:50%;width:100vw;height:74px;transform:translateX(-50%);pointer-events:none;background:linear-gradient(to bottom,transparent,color-mix(in srgb,var(--swipe-tint,transparent) 43%,transparent) calc(100% - 3px),var(--swipe-tint,transparent) calc(100% - 3px));opacity:var(--swipe-glow,0);transition:opacity .16s ease}
 #dock[data-auto-feedback=like]{--swipe-tint:#31b67dcb}
 #dock[data-auto-feedback=dislike]{--swipe-tint:#e85a73cc}
@@ -154,10 +190,10 @@ body:has(.video.expanded){overflow:hidden}
 @media(prefers-reduced-motion:reduce){.like-pop svg{animation:heart-static .24s both}@keyframes heart-static{0%,100%{opacity:0}20%,80%{opacity:1}}}
 @media(prefers-reduced-motion:reduce){.profile .slide:after{animation:none!important}}
 [data-swipe-card]{position:relative;touch-action:pan-y}[data-swipe-card] .slides{overflow-x:hidden;touch-action:pinch-zoom}
-body{overflow-x:hidden}summary{cursor:pointer;color:var(--muted);font-size:13px;padding:5px}.sr-only{position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset(50%);padding:0;border:0}.sr-only:focus-visible{clip-path:none;width:auto;height:44px;z-index:3}
+body{overflow-x:hidden}
+.refresh-profile{display:flex;align-items:center;justify-content:center;gap:8px;margin:6px auto;padding:0 16px}
 .bot-row{display:flex;gap:5px;margin-top:6px}.bot-row button{flex:1;min-width:0;overflow-wrap:anywhere}
-.journal-counts button{padding:7px;text-align:left;background:var(--panel);font-size:12px;color:var(--muted)}.journal-counts strong{display:block;margin-top:3px;color:var(--ink);font-size:20px}.journal-counts button[aria-pressed=true]{border-color:var(--accent)}
-#journal-search{width:100%;min-height:44px;margin:0 0 10px;padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:10px;color:var(--ink);font:inherit}
+
 #lightbox button{position:absolute;top:12px;right:12px;min-width:46px}
 @media(prefers-reduced-motion:reduce){*,*::after{transition:none!important}}
 """
@@ -176,11 +212,18 @@ function fitProfile() {
 }
 const layoutObserver = new ResizeObserver(fitProfile);
 layoutObserver.observe(dock);
-layoutObserver.observe(document.querySelector('header'));
+const header = document.querySelector('header');
+if (header) layoutObserver.observe(header);
 const notice = document.querySelector('#status');
-if (notice) layoutObserver.observe(notice);
+if (notice) {
+  layoutObserver.observe(notice);
+  if (document.querySelector('.gallery') && !notice.hidden && !notice.dataset.persistent) {
+    setTimeout(() => { notice.hidden = true; }, 2500);
+  }
+}
 window.addEventListener('resize', fitProfile);
 fitProfile();
+document.querySelector('.composer textarea')?.scrollIntoView({block:'center'});
 const slides = document.querySelector('.slides');
 const dots = [...document.querySelectorAll('.dots button')];
 if (slides && dots.length) {
@@ -495,10 +538,13 @@ const card = document.querySelector('[data-swipe-card]');
 if (card) {
   const heart = document.querySelector(".like-pop");
   let gesture, preventClick = false, sending = false;
+  card.closest('form').addEventListener('submit', event => {
+    if (sending && !event.submitter?.dataset.swipe) event.preventDefault();
+  });
   card.addEventListener('pointerdown', event => {
     if (sending || event.button !== 0 || !event.isPrimary || card.querySelector('.expanded')) return;
     preventClick = false;
-    if (event.target.closest('.dots,.profile-bio,.video-controls,.video-status button,.replay')) return;
+    if (event.target.closest('.ratings,.dots,.profile-bio,.video-controls,.video-status button,.replay')) return;
     swipeInProgress = true;
     gesture = {id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, dragging: false};
   });
@@ -519,6 +565,40 @@ if (card) {
     dock.style.setProperty('--swipe-tint', dx > 0 ? '#31b67dcb' : '#e85a73cc');
     dock.style.setProperty('--swipe-glow', strength);
   });
+  function submitReaction(action) {
+    if (sending) return;
+    const direction = action.dataset.swipe;
+    swipeInProgress = true;
+    delete dock.dataset.autoFeedback;
+    dock.style.setProperty('--swipe-tint', direction === 'right' ? '#31b67dcb' : '#e85a73cc');
+    dock.style.setProperty('--swipe-glow', 1);
+    card.querySelector('.ratings').style.pointerEvents = 'none';
+    sending = true;
+    card.style.transition = 'transform 140ms ease-out';
+    const sign = direction === "right" ? 1 : -1;
+    card.style.transform = `translateX(${sign * 115}vw) rotate(${sign * 12}deg)`;
+    let delay = 145;
+    if (direction === 'right') {
+      heart.hidden = false;
+      delay = matchMedia('(prefers-reduced-motion: reduce)').matches ? 250 : 485;
+    }
+    setTimeout(() => {
+      card.querySelectorAll('video[data-video]').forEach(video => {
+        videoObserver.unobserve(video);
+        visibleVideos.delete(video);
+        videoControllers.get(video)();
+        video.removeAttribute('src');
+        video.load();
+      });
+      action.form.requestSubmit(action);
+    }, delay);
+  }
+  card.querySelectorAll('[data-swipe]').forEach(action => {
+    action.addEventListener('click', event => {
+      event.preventDefault();
+      submitReaction(action);
+    });
+  });
   function endSwipe(event) {
     if (!gesture || gesture.id !== event.pointerId) return;
     const {dx, dragging} = gesture;
@@ -528,25 +608,7 @@ if (card) {
     const direction = dx > 0 ? 'right' : 'left';
     const action = document.querySelector('[data-swipe="' + direction + '"]');
     if (event.type === 'pointerup' && action && Math.abs(dx) >= Math.max(68, innerWidth * .22)) {
-      sending = true;
-      card.style.transition = 'transform 140ms ease-out';
-      const sign = Math.sign(dx);
-      card.style.transform = `translateX(${sign * 115}vw) rotate(${sign * 12}deg)`;
-      let delay = 145;
-      if (direction === 'right') {
-        heart.hidden = false;
-        delay = matchMedia('(prefers-reduced-motion: reduce)').matches ? 250 : 485;
-      }
-      setTimeout(() => {
-        card.querySelectorAll('video[data-video]').forEach(video => {
-          videoObserver.unobserve(video);
-          visibleVideos.delete(video);
-          videoControllers.get(video)();
-          video.removeAttribute('src');
-          video.load();
-        });
-        action.form.requestSubmit(action);
-      }, delay);
+      submitReaction(action);
     } else {
       card.style.transition = 'transform 150ms ease-out';
       card.style.transform = '';
@@ -566,8 +628,43 @@ if (card) {
   }, true);
 }
 
+const currentProfiles = document.querySelector('nav a[aria-current=page][data-refresh]');
+if (currentProfiles) {
+  currentProfiles.addEventListener('click', event => {
+    event.preventDefault();
+    document.querySelector('#profile-form').requestSubmit(document.querySelector('#reload-profiles'));
+  });
+}
 const search = document.querySelector('#journal-search');
 if (search) {
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  document.querySelectorAll('time[datetime]').forEach(time => {
+    const date = new Date(time.dateTime);
+    if (!Number.isFinite(date.getTime())) return;
+    if (time.closest('.repeat')) time.textContent = date.toLocaleString('ru');
+    else if (date.toDateString() === today.toDateString()) time.textContent = 'Сегодня';
+    else if (date.toDateString() === yesterday.toDateString()) time.textContent = 'Вчера';
+    else time.textContent = date.toLocaleDateString('ru', {day:'numeric', month:'short', year:'numeric'});
+    time.title = date.toLocaleString('ru');
+  });
+  const options = document.querySelector('#journal-options');
+  const tools = document.querySelector('#journal-tools');
+  options.addEventListener('click', () => {
+    tools.hidden = !tools.hidden;
+    options.setAttribute('aria-expanded', String(!tools.hidden));
+  });
+  document.querySelector('.table-wrap').addEventListener('click', event => {
+    const trigger = event.target.closest('button[aria-controls]');
+    if (!trigger) return;
+    const entry = document.getElementById(trigger.getAttribute('aria-controls'));
+    entry.hidden = !entry.hidden;
+    trigger.closest('.person').querySelectorAll('[aria-controls]').forEach(button => {
+      button.setAttribute('aria-expanded', String(!entry.hidden));
+    });
+    if (!entry.hidden) entry.scrollIntoView({block:'nearest'});
+  });
   const filters = [...document.querySelectorAll('[data-filter]')];
   const rows = [...document.querySelectorAll('tr[data-answer]')];
   const body = document.querySelector('.table-wrap tbody');
@@ -788,6 +885,7 @@ async function watchState() {
         banner.textContent = state.history;
       }
       if (journal) {
+        if (lightbox.open || document.querySelector('.repeat:not([hidden]), #journal-tools:not([hidden])')) continue;
         const progress = document.querySelector("#journal-progress");
         progress.hidden = !state.active;
         progress.querySelector("span").textContent = state.history || "Загружаем ответы…";
@@ -803,19 +901,24 @@ watchState();
 """
 
 ICON_PATHS = {
+    "pin": '<path d="M19.5 10c0 5.2-7.5 11.5-7.5 11.5S4.5 15.2 4.5 10a7.5 7.5 0 0 1 15 0Z"/><circle cx="12" cy="10" r="2.6"/>',
+    "send": '<path d="m21 3-6.5 18-4-7.5L3 9.6 21 3Zm0 0L10.5 13.5"/>',
+    "skip": '<path d="m3 5 9 7-9 7V5Zm10 0 9 7-9 7V5Z"/>',
+    "search": '<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>',
+    "tune": '<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>',
     "heart": '<path fill="currentColor" stroke="none" d="M12 21 3.9 13a5 5 0 0 1 7.1-7.1l1 1 1-1a5 5 0 0 1 7.1 7.1Z"/>',
     "down": '<path fill="currentColor" stroke="none" d="M15 3H7c-1 0-1.7.6-2 1.5l-2 6A2 2 0 0 0 5 13h5l-.8 4.5a2 2 0 0 0 3.4 1.8L17 13V5a2 2 0 0 0-2-2Zm4 0h3v10h-3z"/>',
     "auto-arrow": '<path d="M4 12h12m-5-5 5 5-5 5m9-10v10"/>',
     "cards": '<path d="m10 4 9 2a2 2 0 0 1 1.5 2.4l-1.8 8.1"/><rect x="4" y="7" width="12" height="13" rx="2" transform="rotate(-10 10 13.5)"/>',
     "people": '<circle cx="9" cy="7" r="3"/><path d="M2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2ZM16 4a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v2"/>',
-    "list": '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10M7 12h10M7 16h7"/>',
+    "list": '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 3v18m4-13h5m-5 4h5"/>',
     "trash": '<path d="M4 7h16M6 7l1 14h10l1-14M9 7V4h6v3m-5 4v6m4-6v6"/>',
     "refresh": '<path d="M20 10a8 8 0 1 0-1 7m1-13v6h-6"/>',
     "moon": '<path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/>',
     "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>',
     "close": '<path d="m6 6 12 12M18 6 6 18"/>',
     "download": '<path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/>',
-    "sleep": '<path d="M3 13h7l-7 7h7m3-16h8l-8 8h8"/>',
+    "sleep": '<path d="M8 3a9 9 0 1 0 13 13A9.5 9.5 0 0 1 8 3Zm6 1h5l-5 6h5"/>',
     "play": '<path d="M8 5v14l11-7Z"/>',
     "pause": '<path d="M9 5v14M15 5v14"/>',
     "volume": '<path d="M11 5 6 9H3v6h3l5 4ZM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>',
@@ -1634,40 +1737,53 @@ class Page(BaseHTTPRequestHandler):
                 disliked += reaction == "👎"
                 love_active = str(bool(choice and emoji(choice) == "❤")).lower()
                 down_active = str(bool(choice and emoji(choice) == "👎")).lower()
-                name = caption.strip().split("\n", 1)[0].split(" – ", 1)[0]
+                heading = re.split(r"\s+[–—-]\s+", caption.strip().split("\n", 1)[0], maxsplit=1)[0]
+                parsed = re.fullmatch(r"(.+?,\s*\d{1,3}),\s*(.+)", heading)
+                name, city = parsed.groups() if parsed else (heading, "")
+                local_date = f'<time datetime="{ESC(date.replace(" ", "T"))}Z">{ESC(date[5:16])}</time>'
+                subtitle = f"{ESC(city)} · {local_date}" if city else local_date
                 category = {"❤": "liked", "👎": "disliked"}.get(reaction, "")
-                rows.append(f"""<tr data-answer="{category}" data-caption="{ESC(caption)}"><td><div class=person><button class=avatar type=button data-open aria-label="Открыть медиа анкеты">
+                icon = {"liked": "heart", "disliked": "close"}.get(category, "refresh")
+                label = {"liked": "Нравится", "disliked": "Не нравится"}.get(category, "Не подтверждено")
+                rows.append(f"""<tr data-answer="{category}" data-caption="{ESC(caption)}"><td>
+<div class=person>
+<button class=avatar type=button data-open aria-label="Открыть медиа анкеты">
 <img data-media="{BASE}/media?id={row_id}&amp;kind=thumb" data-video="{app.video_origin}{BASE}/video?id={row_id}" alt=""></button>
-<div class=person-text><strong title="{ESC(caption)}">{ESC(name)}</strong><small>{ESC(date[5:16])}</small></div></div></td>
-<td class=answer>{reaction_glyph(emoji(answer))}{"" if status == "sent" else " <small>Не подтверждён</small>"}</td>
-<td><form class=repeat method=post action="{BASE}/journal">
-<input type=hidden name=id value="{row_id}">
-<div class=segments>
-<button name=action value="❤" aria-label="Ставить сердечко при повторе" aria-pressed="{love_active}">{glyph("heart")}</button>
-<button name=action value="👎" aria-label="Ставить палец вниз при повторе" aria-pressed="{down_active}">{glyph("down")}</button>
+<button type=button class=person-text aria-expanded=false aria-controls="entry-{row_id}">
+<strong>{ESC(name or "Анкета")}</strong><small>{subtitle}</small></button>
+<button type=button class=choice aria-label="{label}. Изменить реакцию" aria-expanded=false aria-controls="entry-{row_id}">{glyph(icon)}</button>
 </div>
+<form class=repeat hidden id="entry-{row_id}" method=post action="{BASE}/journal">
+<input type=hidden name=id value="{row_id}">
+<p>{profile_description(caption)}</p>
+<small>{local_date} · Ответ {reaction_glyph(emoji(answer))} {"" if status == "sent" else " · Не подтверждён"}</small>
+<div class=segments>При повторе
+<button name=action value="❤" aria-label="Ставить сердечко при повторе" aria-pressed="{love_active}">{glyph("heart")}</button>
+<button name=action value="👎" aria-label="Ставить палец вниз при повторе" aria-pressed="{down_active}">{glyph("close")}</button>
 <button class=delete name=action value=delete aria-label="Удалить запись" title="Удалить запись"
- onclick="return confirm('Удалить запись?')">{glyph("trash")}</button></form></td></tr>""")
-            table = "".join(rows) or '<tr><td colspan="3">Журнал пока пуст.</td></tr>'
+ onclick="return confirm('Удалить запись?')">{glyph("trash")}</button></div></form></td></tr>""")
+            table = "".join(rows) or '<tr><td>Журнал пока пуст.</td></tr>'
             self.send(self.page("Журнал", f"""
 <span hidden id=watch data-url="{BASE}/state?journal=1" data-journal="true" data-revision="{app.sync_version}"></span>
-<div class=journal-counts role=group aria-label="Фильтры журнала">
-<button type=button data-filter=all aria-pressed=true>Всего анкет <strong>{total}</strong></button>
-<button type=button data-filter=liked aria-pressed=false>Лайки <strong>{glyph("heart")} {liked}</strong></button>
-<button type=button data-filter=disliked aria-pressed=false>Дизлайки <strong>{glyph("down")} {disliked}</strong></button></div>
-<input type=search id=journal-search aria-label="Поиск в журнале" placeholder="Имя, город или текст анкеты">
-<p id=no-results hidden>Анкеты не найдены.</p>
-<div class=table-wrap><table><thead><tr><th scope=col>Анкета</th><th scope=col>Ответ</th>
-<th scope=col>При повторе</th></tr></thead><tbody>{table}</tbody></table></div><button type=button id=journal-more hidden>Показать ещё</button>""",
-                journal=True, controls=f"""<div class=journal-sync>
+<div id=journal-tools class=journal-tools {"" if app.journal_notice else "hidden"}>
+<div class=journal-sync>
 <form method=post action="{BASE}/journal">
 <label for=history-limit>Последние сообщения</label>
 <input id=history-limit name=history_limit type=number min=1 max="{MAX_HISTORY_LIMIT}" step=1 required value="{app.history_limit}">
 <button class=icon name=action value=refresh title="Обновить журнал" aria-label="Обновить журнал">{glyph("refresh")}</button></form>
 <a class=icon href="{BASE}/updates">Проверить обновления</a>
 <p role=alert {"" if app.journal_notice else "hidden"}>{ESC(app.journal_notice)}</p>
-<div role=status id=journal-progress{"" if app.journal_loading() else " hidden"}>{glyph("refresh")}
-<span>{ESC(app.history_status() or "Загружаем ответы…")}</span></div></div>"""))
+</div></div>
+<label class=search-box>{glyph("search")}<input type=search id=journal-search aria-label="Поиск в журнале" placeholder="Поиск по анкетам"></label>
+<div class=journal-counts role=group aria-label="Фильтры журнала">
+<button type=button data-filter=all aria-pressed=true>Все {total}</button>
+<button type=button data-filter=liked aria-label="Лайки {liked}" aria-pressed=false>{glyph("heart")} {liked}</button>
+<button type=button data-filter=disliked aria-label="Дизлайки {disliked}" aria-pressed=false>{glyph("close")} {disliked}</button></div>
+<div role=status class=journal-progress id=journal-progress{"" if app.journal_loading() else " hidden"}>{glyph("refresh")}
+<span>{ESC(app.history_status() or "Загружаем ответы…")}</span></div>
+<p id=no-results hidden>Анкеты не найдены.</p>
+<div class=table-wrap><table aria-label="История ответов"><tbody>{table}</tbody></table></div>
+<button type=button id=journal-more hidden>Показать ещё</button>""", journal=True))
             return
         if url.path == BASE + "/csv":
             try:
@@ -1747,15 +1863,16 @@ class Page(BaseHTTPRequestHandler):
                 content = self.gallery(photos)
                 content += self.profile_caption(caption) if caption else "<p>Ожидание сообщения от бота.</p>"
             footer = ""
-            swipe = ""
+            ratings = {}
             if not checking and top and top.id != app.waiting and not app.sent(top) and not app.composing:
                 controls = {}
                 for action, label in actions:
                     reaction = emoji(label)
                     direction = {"❤": "right", "👎": "left"}.get(reaction)
                     if key and direction:
-                        swipe += f'<button class=sr-only name=action value="{action}" data-swipe="{direction}">' + (
-                            "Нравится" if direction == "right" else "Не нравится") + "</button>"
+                        name, icon = ("Нравится", "heart") if direction == "right" else ("Не нравится", "close")
+                        ratings[direction] = (f'<button name=action value="{action}" data-swipe="{direction}" '
+                                              f'aria-label="{name}" title="{name}">{glyph(icon)}</button>')
                         continue
                     controls[int(action[6:])] = f'<button form=profile-form name=action value="{action}">{ESC(label)}</button>'
                 if controls:
@@ -1767,26 +1884,26 @@ class Page(BaseHTTPRequestHandler):
 </div>"""
                 footer += """<div class=actions><button name=action value=cancel_message form=profile-form>Закрыть</button>
 <button class=send name=action value=send_message form=profile-form>Отправить текст</button></div>"""
-            elif not checking and key and actions and top.id != app.waiting and not app.sent(top):
-                message = (f'<button form=profile-form name=action value=compose aria-label="Написать сообщение">{MESSAGE_COMMAND}</button>'
-                           )
-                footer += f'<div class=extras>{message}<button form=profile-form name=action value=sleep aria-label="Остановить просмотр анкет">{glyph("sleep")}</button></div>'
+            elif ratings:
+                content += f"""<div class=ratings role=group aria-label="Действия с анкетой">
+{ratings.get("left", "")}
+<button name=action value=compose aria-label="Написать сообщение" title="Написать сообщение">{glyph("send")}</button>
+<button name=action value=sleep aria-label="Остановить просмотр анкет" title="Остановить просмотр анкет">{glyph("sleep")}</button>
+{ratings.get("right", "")}
+</div>"""
+            elif not app.composing and not checking:
+                footer += f'<button class=refresh-profile form=profile-form name=action value=refresh>{glyph("refresh")} Обновить</button>'
             waiting = not app.composing and (searching or app.auto or not app.history_ready or app.album_pending() or app.history_due is not None or
                 bool(app.history_task and not app.history_task.done()) or
                 bool(top and (top.out or app.waiting == top.id) and time.monotonic() < app.deadline))
-            mode = "stop" if app.auto else "start"
             checked = str(app.auto).lower()
             banner = app.history_status() or ("" if searching else app.notice)
             if key and not banner and top and app.sent(top):
                 banner = "Ответ на это сообщение уже записан. Обновите экран, чтобы проверить следующую анкету."
             if not banner and not app.history_ready:
                 banner = "Загружаем анкеты…"
-            notice = f'<p class=notice role=status id=status{" hidden" if not banner else ""}>{ESC(banner)}</p>' 
-            utilities = f"""<div class=toolbar>
-<button class=auto name=action value="{mode}" form=profile-form role=switch aria-checked="{checked}" {"disabled" if app.composing else ""}>
-Автопропуск <span class=switch aria-hidden=true></span></button>
-<button class=icon form=profile-form name=action value=refresh aria-label="Обновить" title="Обновить">{glyph("refresh")}</button>
-</div>"""
+            persistent = " data-persistent" if app.history_status() or banner.startswith("Не удалось") else ""
+            notice = f'<p class=notice role=status id=status{persistent}{" hidden" if not banner else ""}>{ESC(banner)}</p>'
             watch = f'<span hidden id=watch data-url="{BASE}/state" data-revision="{app.current_revision()}" data-auto="{checked}" data-checking="{str(checking).lower()}" data-idle="{str(not waiting).lower()}"></span>' if not app.composing else ""
             feedback = reaction = ""
             if time.monotonic() < app.auto_feedback_until:
@@ -1799,9 +1916,10 @@ class Page(BaseHTTPRequestHandler):
 <form id=profile-form method=post action="{BASE}">
 <input type=hidden name=id value="{top.id if top else 0}">
 <input type=hidden name=revision value="{app.current_revision()}">
-{notice}<section class=profile {"data-swipe-card" if swipe else ""}>{content}
-</section>{swipe}</form>{watch}""",
-                controls=footer, header_controls=utilities, auto_feedback=reaction))
+<button hidden id=reload-profiles name=action value=refresh>Обновить анкеты</button>
+{notice}<section class=profile {"data-swipe-card" if ratings else ""}>{content}
+</section></form>{watch}""",
+                controls=footer, auto_feedback=reaction))
         except Exception as exc:
             self.send(f'<meta charset=utf-8><p>{ESC(str(exc))}</p><a href="{BASE}">Попробовать снова</a>', code=503)
 
@@ -1820,29 +1938,39 @@ class Page(BaseHTTPRequestHandler):
                 return "".join(parts)
         return '<div class=bot-row>' + "".join(controls.values()) + '</div>'
 
-    def page(self, title, content, *, journal=False, controls="", header_controls="", auto_feedback=""):
+    def page(self, title, content, *, journal=False, controls="", auto_feedback=""):
         path = BASE + "/journal" if journal else BASE
         theme = app.db.execute("SELECT value FROM settings WHERE key = 'theme'").fetchone()
-        dark = bool(theme and theme[0] == "dark")
+        dark = not theme or theme[0] == "dark"
         next_theme = "light" if dark else "dark"
         theme_label = "Светлая тема" if dark else "Тёмная тема"
-        profile_active = ' aria-current="page"' if not journal else ""
+        profile_active = ' aria-current="page" data-refresh' if not journal else ""
         journal_active = ' aria-current="page"' if journal else ""
-        export = f'<a class=icon href="{BASE}/csv" aria-label="Скачать CSV">{glyph("download")} CSV</a>' if journal else ""
+        header = ""
+        if journal:
+            header = f"""<header><h1>{title}</h1>
+<button type=button class=icon id=journal-options aria-controls=journal-tools aria-expanded="{str(bool(app.journal_notice)).lower()}"
+ aria-label="Настройки журнала" title="Настройки журнала">{glyph("tune")}</button>
+<a class=icon href="{BASE}/csv" aria-label="Скачать CSV" title="Скачать CSV">{glyph("download")}</a></header>"""
+        auto_action = "stop" if app.auto else "start"
+        checked = str(app.auto).lower()
         feedback = f' data-auto-feedback="{auto_feedback}"' if auto_feedback else ""
         return f"""<!doctype html><html lang=ru data-theme="{'dark' if dark else 'light'}">
 <meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>{title} — Помощник Дайвинчика</title>
 <style>{APP_CSS}</style>
 <div class=like-pop hidden aria-hidden=true>{glyph("heart")}</div>
-<main><header><h1>{title}</h1>{header_controls}{export}</header>
+<main class="{"journal" if journal else "profiles"}">{header}
 {content}</main>
 <footer id=dock{feedback}>{controls}
-<div class=dock-bottom><nav aria-label="Разделы"><a href="{BASE}"{profile_active}>{glyph("cards")} Анкеты</a>
-<a href="{BASE}/journal"{journal_active}>{glyph("list")} Журнал</a></nav>
+<nav aria-label="Разделы">
+<a class=icon href="{BASE}" aria-label="Анкеты" title="Анкеты"{profile_active}>{glyph("cards")}</a>
+<a class=icon href="{BASE}/journal" aria-label="Журнал" title="Журнал"{journal_active}>{glyph("list")}</a>
+<form method=post action="{path}"><button class="icon auto" name=action value="{auto_action}" role=switch
+ aria-label="Автопропуск" title="Автопропуск" aria-checked="{checked}" {"disabled" if app.composing else ""}>{glyph("skip")}</button></form>
 <form method=post action="{path}"><button class=icon name=action value="theme:{next_theme}"
  aria-label="{theme_label}" title="{theme_label}">{glyph("sun" if dark else "moon")}</button></form>
-</div></footer>
+</nav></footer>
 <dialog id=lightbox aria-label="Просмотр медиа"><div class=zoom-area><img alt="Фото анкеты" draggable=false></div>
 <video hidden controls playsinline preload=none aria-label="Видео анкеты"></video>
 <output class="photo-counter viewer-status" role=status></output><output class=photo-counter></output>
@@ -1865,13 +1993,13 @@ class Page(BaseHTTPRequestHandler):
         if len(parts) > 1:
             description = "\n".join(filter(None, (parts[1], description)))
         parsed = re.fullmatch(r"(.+?),\s*(\d{1,3})(?:\s*,\s*(.+))?", identity)
-        title, city = identity, ""
+        title, city = ESC(identity), ""
         if parsed:
             name, age, city = parsed.groups()
-            title = f"{name}, {age}"
-        heading = f'<div class=profile-identity><h2>{ESC(title)}</h2>'
+            title = f'{ESC(name)} <span class=age>{age}</span>'
+        heading = f'<div class=profile-identity><h2>{title}</h2>'
         if city:
-            heading += f'<span>{ESC(city)}</span>'
+            heading += f'<span class=city>{glyph("pin")}{ESC(city)}</span>'
         heading += "</div>"
         bio = f'<div class=profile-bio tabindex=0>{profile_description(description)}</div>' if description else ""
         return f'<div class=profile-overlay>{heading}{bio}</div>'
@@ -1948,8 +2076,6 @@ class Page(BaseHTTPRequestHandler):
                         app.journal_notice = f"Введите число от 1 до {MAX_HISTORY_LIMIT}."
                 if not self.path.endswith("/journal") or not app.journal_notice:
                     app.request_history()
-            elif self.path.endswith("/journal"):
-                app.edit_journal(int(form["id"][0]), action)
             elif action == "start":
                 if app.composing:
                     raise RuntimeError("Завершите ввод сообщения")
@@ -1960,6 +2086,8 @@ class Page(BaseHTTPRequestHandler):
             elif action == "stop":
                 app.auto = False
                 app.notice = "Автопропуск выключен."
+            elif self.path.endswith("/journal"):
+                app.edit_journal(int(form["id"][0]), action)
             elif action == "send_message":
                 app.send_composed_text(form.get("body", [""])[0])
             elif action == "cancel_message":
