@@ -41,7 +41,7 @@ APP_CSS = """
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:42rem;background:var(--bg);color:var(--ink);font:16px/1.4 Roboto,system-ui,sans-serif}
 main{padding:var(--gutter) var(--gutter) var(--dock-height,70px);overflow:clip}
-.journal{padding:18px clamp(15px,4.6vw,26px) calc(var(--dock-height,70px) + 10px)}
+.journal{min-height:100dvh;touch-action:pan-y;padding:18px clamp(15px,4.6vw,26px) calc(var(--dock-height,70px) + 10px)}
 header{display:flex;align-items:center;gap:4px;margin-bottom:12px}
 header h1{margin-right:auto}
 h1{font-size:30px;line-height:1.05;margin:0;letter-spacing:-.04em} h2{font-size:23px;line-height:1.18;margin:10px 0 4px}
@@ -130,7 +130,7 @@ td{padding:11px 0;border-bottom:1px solid var(--line);vertical-align:middle}
 #journal-more{width:100%;margin-top:12px}
 @media(max-width:350px){.segments{flex-wrap:wrap}.person{gap:8px}}
 #lightbox{border:0;overflow:hidden;background:#101115;color:white;max-width:none;max-height:none;width:100%;height:100%;margin:0;padding:0}
-#lightbox::backdrop{background:#101115}
+#lightbox::backdrop{background:#08090d80}
 .zoom-area{position:relative;width:100%;height:100%;overflow:hidden;touch-action:none}
 #lightbox .neighbor{position:absolute;inset:0;pointer-events:none;background:#101115}
 #lightbox .photo-counter,#lightbox .close-viewer{position:absolute;top:max(14px,env(safe-area-inset-top));z-index:3;background:#191a20cd;border:1px solid #ffffff47;color:#fff;backdrop-filter:blur(16px);border-radius:32px}
@@ -326,7 +326,10 @@ function loadImage(image) {
   thumbnails.unobserve(image);
   if (imageRequests.has(image)) return imageRequests.get(image);
   const request = mediaUrl(image.dataset.media).then(url => {
-    if (signal.aborted) return '';
+    if (signal.aborted || !image.isConnected) {
+      if (url) URL.revokeObjectURL(url);
+      return '';
+    }
     delete image.dataset.failed;
     image.addEventListener('load', () => image.classList.add('ready'), {once: true});
     image.src = url;
@@ -498,7 +501,9 @@ async function turnPhoto(index) {
     pageAnimation = null;
   }
 }
-document.querySelectorAll('[data-open]').forEach(button => button.addEventListener('click', event => {
+document.querySelector('main').addEventListener('click', event => {
+  const button = event.target.closest('[data-open]');
+  if (!button) return;
   const image = button.querySelector('img.original') || button.querySelector('img');
   journalPhoto = button.classList.contains('avatar');
   if (!journalPhoto && event.detail !== 0 && galleryItems.length > 1) {
@@ -515,20 +520,51 @@ document.querySelectorAll('[data-open]').forEach(button => button.addEventListen
   lightbox.showModal();
   visibleVideos.forEach(video => { video.pause(); delete video.dataset.started; });
   showPhoto(photoList.indexOf(image));
-}));
+});
 // Cancel the native fling before it can consume the next tap in WebView.
 function preventFling(event) {
   if (event.cancelable) event.preventDefault();
 }
+// Track dismissal independently of the media's pinch transform.
+function dismissMotion(surface) {
+  let returning;
+  function reset(animate = false) {
+    returning?.cancel();
+    const {translate, scale, opacity} = surface.style;
+    if (animate && translate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      returning = surface.animate([{translate, scale, opacity},
+        {translate:'0px 0px', scale:'1', opacity:1}], {duration:160, easing:'ease-out'});
+    }
+    surface.style.translate = surface.style.scale = surface.style.opacity = '';
+  }
+  function drag(point, dx, dy) {
+    if (!point.dismiss && (Math.abs(dy) < 12 || Math.abs(dy) <= Math.abs(dx) * 1.3)) return false;
+    returning?.cancel();
+    point.dismiss = true;
+    const distance = Math.min(1, Math.abs(dy) / (innerHeight * .55));
+    surface.style.translate = '0px ' + dy + 'px';
+    surface.style.scale = String(1 - distance * .12);
+    surface.style.opacity = String(1 - distance * .5);
+    return true;
+  }
+  function finish(point, event) {
+    const dy = Math.abs(event.clientY - point.startY);
+    const close = event.type === 'pointerup' && dy > 85 && dy > Math.abs(event.clientX - point.startX) * 1.25;
+    reset(!close);
+    return close;
+  }
+  return {drag, finish, reset};
+}
+const photoMotion = dismissMotion(lightbox);
 zoom.addEventListener('touchmove', preventFling, {passive:false});
 zoom.addEventListener('pointerdown', event => {
   if (pageAnimation) return;
   zoom.setPointerCapture(event.pointerId);
   if (dragDistance) resetDrag();
-  const verticalBound = zoom.clientHeight * (scale - 1) / 2;
+  photoMotion.reset();
   fingers.set(event.pointerId, {x: event.clientX, y: event.clientY, startX: event.clientX,
     startY: event.clientY, originX: offsetX,
-    top: offsetY >= verticalBound - 2, moved: fingers.size > 0});
+    moved: fingers.size > 0});
 
   if (fingers.size === 2) {
     const [a, b] = [...fingers.values()];
@@ -550,10 +586,9 @@ zoom.addEventListener('pointermove', event => {
     scale = Math.max(1, Math.min(5, pinchStart.scale * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, pinchStart.distance)));
     offsetX = pinchStart.offsetX + (a.x + b.x) / 2 - pinchStart.x;
     offsetY = pinchStart.offsetY + (a.y + b.y) / 2 - pinchStart.y;
-  } else if (!dragDistance && !finger.pinched && finger.top && event.clientY - finger.startY > 12 &&
-             event.clientY - finger.startY > Math.abs(event.clientX - finger.startX) * 1.3) {
-    zoom.style.transform = 'translateY(' + (event.clientY - finger.startY) + 'px)';
-    finger.dismiss = true;
+  } else if (!dragDistance && !finger.pinched &&
+             photoMotion.drag(finger, finger.x - finger.startX, finger.y - finger.startY)) {
+    return;
   } else if (fingers.size === 1 && !finger.pinched && !finger.dismiss && (scale > 1 || photoList.length > 1)) {
     const bound = zoom.clientWidth * (scale - 1) / 2;
     const travel = event.clientX - finger.startX;
@@ -572,9 +607,8 @@ function finishZoom(event) {
   fingers.delete(event.pointerId);
   pinchStart = null;
   if (!finger) return;
-  const dx = event.clientX - finger.startX, dy = event.clientY - finger.startY;
-  if (event.type === 'pointerup' && !finger.pinched && finger.dismiss && dy > 85 && dy > Math.abs(dx) * 1.25) {
-    lightbox.close();
+  if (!finger.pinched && finger.dismiss) {
+    if (photoMotion.finish(finger, event)) lightbox.close();
     return;
   }
   if (dragDistance) {
@@ -608,6 +642,7 @@ lightbox.addEventListener('close', () => {
   if (lightbox.open) return;
   if (pageAnimation) pageAnimation.cancel();
   resetDrag();
+  photoMotion.reset();
   opened++;
   viewerRequest?.abort();
   viewerRequest = null;
@@ -731,15 +766,18 @@ if (search) {
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  document.querySelectorAll('time[datetime]').forEach(time => {
+  const dateFormat = new Intl.DateTimeFormat('ru', {day:'numeric', month:'short', year:'numeric'});
+  const timeFormat = new Intl.DateTimeFormat('ru', {dateStyle:'short', timeStyle:'medium'});
+  function localize(time) {
     const date = new Date(time.dateTime);
     if (!Number.isFinite(date.getTime())) return;
-    if (time.closest('.repeat')) time.textContent = date.toLocaleString('ru');
+    if (time.closest('.repeat')) time.textContent = timeFormat.format(date);
     else if (date.toDateString() === today.toDateString()) time.textContent = 'Сегодня';
     else if (date.toDateString() === yesterday.toDateString()) time.textContent = 'Вчера';
-    else time.textContent = date.toLocaleDateString('ru', {day:'numeric', month:'short', year:'numeric'});
-    time.title = date.toLocaleString('ru');
-  });
+    else time.textContent = dateFormat.format(date);
+    time.title = timeFormat.format(date);
+  }
+  document.querySelectorAll('time[datetime]').forEach(localize);
   const options = document.querySelector('#journal-options');
   const tools = document.querySelector('#journal-tools');
   options.addEventListener('click', () => {
@@ -757,34 +795,97 @@ if (search) {
     if (!entry.hidden) entry.scrollIntoView({block:'nearest'});
   });
   const filters = [...document.querySelectorAll('[data-filter]')];
-  const rows = [...document.querySelectorAll('tr[data-answer]')];
-  const body = document.querySelector('.table-wrap tbody');
+  const journal = document.querySelector('.journal');
+  const body = journal.querySelector('tbody');
   const more = document.querySelector('#journal-more');
-  let filter = 'all', matches = [], shown = 0;
-  function addRows() {
-    const batch = matches.slice(shown, shown + 60);
-    body.append(...batch);
-    shown += batch.length;
-    more.hidden = shown >= matches.length;
+  const empty = document.querySelector('#no-results');
+  let selected = 0, request, timer, start;
+  function cancelRows() {
+    clearTimeout(timer);
+    request?.abort();
   }
-  more.addEventListener('click', addRows);
-  function filterRows() {
-    const query = search.value.trim().toLocaleLowerCase('ru');
-    if (rows.length) body.replaceChildren();
-    matches = rows.filter(row => (filter === 'all' || row.dataset.answer === filter) &&
-        row.dataset.caption.toLocaleLowerCase('ru').includes(query));
-    shown = 0;
-    addRows();
-    document.querySelector('#no-results').hidden = matches.length !== 0 ||
-        (!rows.length && !query && filter === 'all');
+  signal.addEventListener('abort', cancelRows, {once:true});
+  async function loadRows(append = false, direction = 0) {
+    cancelRows();
+    const current = request = new AbortController();
+    const params = new URLSearchParams({filter:filters[selected].dataset.filter, q:search.value.trim(),
+                                        offset:append ? body.rows.length : 0});
+    more.disabled = true;
+    try {
+      const response = await fetch(more.dataset.url + '?' + params, {signal:current.signal});
+      if (!response.ok) throw Error();
+      const page = await response.json();
+      if (current.signal.aborted) return;
+      if (!append) {
+        body.querySelectorAll('img').forEach(image => {
+          thumbnails.unobserve(image);
+          if (image.src.startsWith('blob:')) URL.revokeObjectURL(image.src);
+        });
+        body.replaceChildren();
+      }
+      const batch = document.createElement('tbody');
+      batch.innerHTML = page.html;
+      batch.querySelectorAll('time').forEach(localize);
+      batch.querySelectorAll('img[data-media]').forEach(image => thumbnails.observe(image));
+      body.append(...batch.children);
+      more.hidden = !page.more;
+      empty.hidden = body.rows.length > 0;
+      if (direction && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        body.parentElement.animate([{transform:'translateX(' + direction * 38 + 'px)', opacity:.45},
+                                    {transform:'none',opacity:1}], {duration:165,easing:'ease-out'});
+      }
+    } catch (error) {
+      if (current.signal.aborted) return;
+      more.hidden = false;
+      more.textContent = 'Повторить загрузку';
+      more.dataset.retry = append ? 'append' : 'reset';
+      return;
+    } finally {
+      if (current === request) more.disabled = false;
+    }
+    delete more.dataset.retry;
+    more.textContent = 'Показать ещё';
   }
-  filterRows();
-  search.addEventListener('input', filterRows);
-  filters.forEach(button => button.addEventListener('click', () => {
-    filter = button.dataset.filter;
-    filters.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-    filterRows();
-  }));
+  more.addEventListener('click', () => loadRows(more.dataset.retry !== 'reset'));
+  search.addEventListener('input', () => {
+    cancelRows();
+    timer = setTimeout(() => loadRows(), 120);
+  });
+  function select(index) {
+    if (!filters[index] || selected === index) return;
+    const direction = Math.sign(index - selected);
+    selected = index;
+    filters.forEach((item, i) => item.setAttribute('aria-pressed', String(i === index)));
+    window.scrollTo(0, 0);
+    loadRows(false, direction);
+  }
+  filters.forEach((button, i) => button.addEventListener('click', () => select(i)));
+  journal.addEventListener('pointerdown', event => {
+    start = null;
+    if (!event.isPrimary || event.button !== 0 || event.target.closest('input,header,.journal-tools,.segments,a')) return;
+    start = {id:event.pointerId, x:event.clientX, y:event.clientY};
+  });
+  journal.addEventListener('touchmove', event => {
+    if (start?.drag) preventFling(event);
+  }, {passive:false});
+  journal.addEventListener('pointermove', event => {
+    if (start?.id !== event.pointerId || start.drag) return;
+    const dx = Math.abs(event.clientX - start.x), dy = Math.abs(event.clientY - start.y);
+    if (dy > 12 && dy > dx) start = null;
+    else if (dx > 12 && dx > dy * 1.4) {
+      start.drag = true;
+      journal.setPointerCapture(event.pointerId);
+    }
+  });
+  journal.addEventListener('pointercancel', () => { start = null; });
+  journal.addEventListener('pointerup', event => {
+    if (start?.id !== event.pointerId) return;
+    const dx = event.clientX - start.x;
+    if (start.drag && Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(event.clientY - start.y) * 1.3) {
+      select(selected - Math.sign(dx));
+    }
+    start = null;
+  });
 }
 const visibleVideos = new Set();
 const videoControllers = new Map();
@@ -809,8 +910,10 @@ function bindVideoGestures(video, collapse) {
   const journal = video === journalVideo;
   const expanded = () => journal || slide.classList.contains('expanded');
   const points = new Map();
+  const motion = dismissMotion(journal ? lightbox : video);
   let factor = 1, x = 0, y = 0, pinch = null, moved = false;
   function reset() {
+    motion.reset();
     points.clear();
     pinch = null;
     factor = 1;
@@ -832,6 +935,7 @@ function bindVideoGestures(video, collapse) {
   video.addEventListener('touchmove', preventFling, {passive:false});
   video.addEventListener('pointerdown', event => {
     if (event.button !== 0 || points.size >= 2) return;
+    motion.reset();
     if (!points.size) moved = false;
     points.set(event.pointerId, {x:event.clientX, y:event.clientY, startX:event.clientX,
                                  startY:event.clientY, originX:x, originY:y});
@@ -860,6 +964,8 @@ function bindVideoGestures(video, collapse) {
       // Keep the frame under the midpoint of the two fingers.
       x = (a.x + b.x - width)/2 - (pinch.x - width/2 - pinch.offsetX) * factor / pinch.factor;
       y = (a.y + b.y - height)/2 - (pinch.y - height/2 - pinch.offsetY) * factor / pinch.factor;
+    } else if (!point.pinched && motion.drag(point, dx, dy)) {
+      return;
     } else if (!point.pinched && factor > 1) {
       x = point.originX + dx;
       y = point.originY + dy;
@@ -876,12 +982,7 @@ function bindVideoGestures(video, collapse) {
     if (!point) return;
     points.delete(event.pointerId);
     pinch = null;
-    if (!expanded() || point.pinched || event.type !== 'pointerup') return;
-    const dy = Math.abs(event.clientY - point.startY);
-    if (dy > 85 && dy > Math.abs(event.clientX - point.startX) * 1.25) {
-      moved = true;
-      close();
-    }
+    if (expanded() && !point.pinched && point.dismiss && motion.finish(point, event)) close();
   }
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) video.addEventListener(type, finish);
 }
@@ -1087,7 +1188,8 @@ async function watchState() {
         banner.textContent = state.history;
       }
       if (journal) {
-        if (document.querySelector('.repeat:not([hidden]), #journal-tools:not([hidden])')) continue;
+        if (search.value || document.querySelector('.repeat:not([hidden]), #journal-tools:not([hidden]), ' +
+            '[data-filter]:not([data-filter=all])[aria-pressed=true]')) continue;
         const progress = document.querySelector("#journal-progress");
         progress.hidden = !state.active;
         progress.querySelector("span").textContent = state.history || "Загружаем ответы…";
@@ -1303,6 +1405,7 @@ class Helper:
         self.last_change = time.monotonic()
         self.synced_revision = -1
         self.sync_version = 0
+        self.journal_generation = -1
         self.waiting = 0
         self.deadline = 0
 
@@ -1753,6 +1856,28 @@ class Helper:
             ORDER BY j.message_id DESC LIMIT 1""", (key,)).fetchone()
         return result[0] if result else None
 
+    def journal_page(self, category="all", query="", offset=0):
+        # The profile view ranks duplicates. Reuse its result until SQLite changes.
+        if self.journal_generation != self.db.total_changes:
+            self.journal_groups = {"all": [], "liked": [], "disliked": []}
+            for row in self.db.execute("""
+                    SELECT j.message_id, j.caption, j.answer, j.status, j.at, COALESCE(p.answer, j.answer)
+                    FROM journal_profiles j LEFT JOIN preferences p ON p.fingerprint = j.fingerprint
+                    ORDER BY j.at DESC, j.message_id DESC
+                    """):
+                self.journal_groups["all"].append(row)
+                if row[3] == "sent":
+                    reaction = emoji(row[5])
+                    if reaction in {"❤", "👎"}:
+                        self.journal_groups["liked" if reaction == "❤" else "disliked"].append(row)
+            self.journal_generation = self.db.total_changes
+        source = self.journal_groups[category]
+        if query:
+            needle = query.casefold()
+            source = [row for row in source if needle in row[1].casefold()]
+        page = source[offset:offset + 24]
+        return page, offset + len(page) < len(source)
+
     def edit_journal(self, row_id, action):
         row = self.db.execute("SELECT fingerprint FROM journal WHERE message_id = ?",
                               (row_id,)).fetchone()
@@ -1923,35 +2048,20 @@ class Page(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body if isinstance(body, bytes) else body.encode("utf-8"))
 
-    def do_GET(self):
-        url = urlsplit(self.path)
-        if url.path == BASE + "/journal":
-            try:
-                app.request_sync()
-            except Exception:
-                pass
-            rows = []
-            total = liked = disliked = 0
-            for row_id, caption, answer, status, date, choice in app.db.execute("""
-                    SELECT j.message_id, j.caption, j.answer, j.status, j.at, COALESCE(p.answer, j.answer)
-                    FROM journal_profiles j LEFT JOIN preferences p ON p.fingerprint = j.fingerprint
-                    ORDER BY j.at DESC, j.message_id DESC
-                    """):
-                total += 1
-                reaction = emoji(choice) if status == "sent" else ""
-                liked += reaction == "❤"
-                disliked += reaction == "👎"
-                love_active = str(bool(choice and emoji(choice) == "❤")).lower()
-                down_active = str(bool(choice and emoji(choice) == "👎")).lower()
-                heading = re.split(r"\s+[–—-]\s+", caption.strip().split("\n", 1)[0], maxsplit=1)[0]
-                parsed = re.fullmatch(r"(.+?,\s*\d{1,3}),\s*(.+)", heading)
-                name, city = parsed.groups() if parsed else (heading, "")
-                local_date = f'<time datetime="{ESC(date.replace(" ", "T"))}Z">{ESC(date[5:16])}</time>'
-                subtitle = f"{ESC(city)} · {local_date}" if city else local_date
-                category = {"❤": "liked", "👎": "disliked"}.get(reaction, "")
-                icon = {"liked": "heart", "disliked": "close"}.get(category, "refresh")
-                label = {"liked": "Нравится", "disliked": "Не нравится"}.get(category, "Не подтверждено")
-                rows.append(f"""<tr data-answer="{category}" data-caption="{ESC(caption)}"><td>
+    @staticmethod
+    def journal_row(row_id, caption, answer, status, date, choice):
+        reaction = emoji(choice) if status == "sent" else ""
+        love_active = str(bool(choice and emoji(choice) == "❤")).lower()
+        down_active = str(bool(choice and emoji(choice) == "👎")).lower()
+        heading = re.split(r"\s+[–—-]\s+", caption.strip().split("\n", 1)[0], maxsplit=1)[0]
+        parsed = re.fullmatch(r"(.+?,\s*\d{1,3}),\s*(.+)", heading)
+        name, city = parsed.groups() if parsed else (heading, "")
+        local_date = f'<time datetime="{ESC(date.replace(" ", "T"))}Z">{ESC(date[5:16])}</time>'
+        subtitle = f"{ESC(city)} · {local_date}" if city else local_date
+        category = {"❤": "liked", "👎": "disliked"}.get(reaction, "")
+        icon = {"liked": "heart", "disliked": "close"}.get(category, "refresh")
+        label = {"liked": "Нравится", "disliked": "Не нравится"}.get(category, "Не подтверждено")
+        return f"""<tr data-answer="{category}"><td>
 <div class=person>
 <button class=avatar type=button data-open aria-label="Открыть медиа анкеты">
 <img data-media="{BASE}/media?id={row_id}&amp;kind=thumb" data-video="{app.video_origin}{BASE}/video?id={row_id}" alt=""></button>
@@ -1967,7 +2077,27 @@ class Page(BaseHTTPRequestHandler):
 <button name=action value="❤" aria-label="Ставить сердечко при повторе" aria-pressed="{love_active}">{glyph("heart")}</button>
 <button name=action value="👎" aria-label="Ставить палец вниз при повторе" aria-pressed="{down_active}">{glyph("close")}</button>
 <button class=delete name=action value=delete aria-label="Удалить запись" title="Удалить запись"
- onclick="return confirm('Удалить запись?')">{glyph("trash")}</button></div></form></td></tr>""")
+ onclick="return confirm('Удалить запись?')">{glyph("trash")}</button></div></form></td></tr>"""
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        if url.path == BASE + "/journal/rows":
+            params = parse_qs(url.query)
+            category = params.get("filter", ["all"])[0]
+            offset = params.get("offset", ["0"])[0]
+            if category not in {"all", "liked", "disliked"} or not re.fullmatch(r"[0-9]{1,9}", offset):
+                return self.send("", code=400)
+            entries, more = app.journal_page(category, params.get("q", [""])[0].strip(), int(offset))
+            rows = "".join(self.journal_row(*entry) for entry in entries)
+            return self.send(json.dumps({"html": rows, "more": more}, ensure_ascii=False), "application/json")
+        if url.path == BASE + "/journal":
+            try:
+                app.request_sync()
+            except Exception:
+                pass
+            entries, more = app.journal_page()
+            total, liked, disliked = (len(app.journal_groups[key]) for key in ("all", "liked", "disliked"))
+            rows = [self.journal_row(*entry) for entry in entries]
             table = "".join(rows) or '<tr><td>Журнал пока пуст.</td></tr>'
             self.send(self.page("Журнал", f"""
 <span hidden id=watch data-url="{BASE}/state?journal=1" data-journal="true" data-revision="{app.sync_version}"></span>
@@ -1989,7 +2119,7 @@ class Page(BaseHTTPRequestHandler):
 <span>{ESC(app.history_status() or "Загружаем ответы…")}</span></div>
 <p id=no-results hidden>Анкеты не найдены.</p>
 <div class=table-wrap><table aria-label="История ответов"><tbody>{table}</tbody></table></div>
-<button type=button id=journal-more hidden>Показать ещё</button>""", journal=True))
+<button type=button id=journal-more data-url="{BASE}/journal/rows" {"" if more else "hidden"}>Показать ещё</button>""", journal=True))
             return
         if url.path == BASE + "/csv":
             try:

@@ -3,7 +3,6 @@ package org.leohelper.android;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -12,7 +11,7 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.net.Uri;
 import android.content.pm.PackageManager;
-import android.database.Cursor;
+import android.content.pm.PackageInstaller;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -26,6 +25,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.Toast;
+import android.widget.ProgressBar;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -38,9 +38,12 @@ public final class MainActivity extends Activity {
     private static final int NOTIFICATION_PERMISSION = 2;
     private static final int INSTALL_ACCESS = 3;
     private static final String INSTAGRAM_PROFILE = "https://www\\.instagram\\.com/[A-Za-z0-9_.]{1,30}/";
-    private static final String PENDING_UPDATE = "pendingUpdateDownload";
     private final Handler updateHandler = new Handler(Looper.getMainLooper());
-    private final Runnable updateDownloadCheck = this::checkUpdateDownload;
+    private ReleaseUpdates.Release awaitingAccess;
+    private Thread downloadThread;
+    private AlertDialog downloadDialog;
+    private PackageInstaller.Session readyUpdate;
+    private boolean recheckAfterAccess;
     private WebView panel;
     private String baseUrl;
     private volatile boolean closing;
@@ -126,10 +129,12 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        updateHandler.post(updateDownloadCheck);
+        UpdateInstaller.resume(this);
+        installWhenReady();
         boolean fromNotification = "org.leohelper.android.CHECK_UPDATE".equals(getIntent().getAction());
         if (fromNotification) getIntent().setAction(null);
-        checkUpdates(fromNotification);
+        checkUpdates(fromNotification || recheckAfterAccess);
+        recheckAfterAccess = false;
         if (baseUrl == null) return;
         String visible = panel.getUrl();
         if ((baseUrl + "/journal").equals(visible)) panel.loadUrl(visible);
@@ -144,61 +149,107 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() {
         resumed = false;
         updateHandler.removeCallbacks(periodicUpdateCheck);
-        updateHandler.removeCallbacks(updateDownloadCheck);
+        UpdateInstaller.pause(this);
         super.onPause();
     }
 
     private void downloadUpdate(ReleaseUpdates.Release release) {
-        long id = ReleaseUpdates.download(this, release);
-        if (id > 0) {
-            getPreferences(MODE_PRIVATE).edit().putLong(PENDING_UPDATE, id).apply();
-            updateHandler.removeCallbacks(updateDownloadCheck);
-            updateHandler.post(updateDownloadCheck);
-        }
-        showToast(id > 0 ? "Скачивание APK запущено" : id == 0 ? "Скачивание открыто в браузере"
-            : "Не удалось открыть скачивание APK");
-    }
-
-    private void checkUpdateDownload() {
-        if (!resumed || closing || isFinishing() || Build.VERSION.SDK_INT < 26) return;
-        long id = getPreferences(MODE_PRIVATE).getLong(PENDING_UPDATE, 0);
-        if (id == 0) return;
-        DownloadManager manager = getSystemService(DownloadManager.class);
-        try {
-            int status;
-            try (Cursor download = manager.query(new DownloadManager.Query().setFilterById(id))) {
-                status = download != null && download.moveToFirst()
-                    ? download.getInt(download.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                    : DownloadManager.STATUS_FAILED;
-            }
-            if (status == DownloadManager.STATUS_FAILED) {
-                clearPendingUpdate();
-                promptedVersion = null;
-                nextUpdateCheck = 0;
-                showToast("Не удалось скачать обновление");
-            } else if (status != DownloadManager.STATUS_SUCCESSFUL) {
-                updateHandler.postDelayed(updateDownloadCheck, 1000);
-            } else if (!getPackageManager().canRequestPackageInstalls()) {
-                showToast("Разрешите установку обновлений из LeoHelper");
+        if (downloadThread != null || readyUpdate != null || awaitingAccess != null) return;
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            awaitingAccess = release;
+            showToast("Разрешите установку обновлений из LeoHelper");
+            try {
                 startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + getPackageName())), INSTALL_ACCESS);
-            } else {
-                Uri apk = manager.getUriForDownloadedFile(id);
-                if (apk == null) throw new IllegalStateException("Download URI is unavailable");
-                Intent install = new Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(apk, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(install);
-                clearPendingUpdate();
+            } catch (ActivityNotFoundException error) {
+                awaitingAccess = null;
+                showToast("Разрешите установку из LeoHelper в настройках Android");
             }
-        } catch (RuntimeException error) {
-            clearPendingUpdate();
-            showToast("Не удалось открыть установщик обновления");
+            return;
+        }
+        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setIndeterminate(release.size <= 0);
+        int inset = Math.round(24 * getResources().getDisplayMetrics().density);
+        progress.setPadding(inset, 0, inset, inset);
+        downloadDialog = new AlertDialog.Builder(this)
+            .setTitle("Обновление LeoHelper " + release.version)
+            .setMessage("Скачиваем обновление…")
+            .setView(progress)
+            .setNegativeButton("Отмена", (dialog, which) -> cancelDownload())
+            .setOnCancelListener(dialog -> cancelDownload()).show();
+        downloadDialog.setCanceledOnTouchOutside(false);
+        downloadThread = new Thread(() -> {
+            Thread task = Thread.currentThread();
+            try {
+                PackageInstaller.Session session = UpdateInstaller.prepare(getApplicationContext(), release,
+                    percent -> runOnUiThread(() -> {
+                        if (task != downloadThread) return;
+                        progress.setIndeterminate(false);
+                        progress.setProgress(percent);
+                        downloadDialog.setMessage(percent == 100 ? "Проверяем обновление…"
+                            : "Скачиваем обновление · " + percent + " %");
+                    }));
+                runOnUiThread(() -> {
+                    if (task != downloadThread || closing || isFinishing()) {
+                        discard(session);
+                        return;
+                    }
+                    downloadThread = null;
+                    readyUpdate = session;
+                    installWhenReady();
+                });
+            } catch (Exception failure) {
+                runOnUiThread(() -> {
+                    if (task != downloadThread) return;
+                    downloadThread = null;
+                    downloadDialog.dismiss();
+                    downloadDialog = null;
+                    if (!resumed || isFinishing()) {
+                        promptedVersion = null;
+                        nextUpdateCheck = 0;
+                        return;
+                    }
+                    new AlertDialog.Builder(this).setTitle("Не удалось подготовить обновление")
+                        .setMessage("Проверьте подключение и свободное место на устройстве.")
+                        .setPositiveButton("Повторить", (dialog, which) -> downloadUpdate(release))
+                        .setNegativeButton("Позже", null).show();
+                });
+            }
+        }, "leo-update-download");
+        downloadThread.start();
+    }
+
+    private static void discard(PackageInstaller.Session session) {
+        try {
+            session.abandon();
+        } finally {
+            session.close();
         }
     }
 
-    private void clearPendingUpdate() {
-        getPreferences(MODE_PRIVATE).edit().remove(PENDING_UPDATE).apply();
+    private void cancelDownload() {
+        if (downloadThread != null) downloadThread.interrupt();
+        downloadThread = null;
+        if (readyUpdate != null) discard(readyUpdate);
+        readyUpdate = null;
+        if (downloadDialog != null) downloadDialog.dismiss();
+        downloadDialog = null;
+    }
+
+    private void installWhenReady() {
+        if (!resumed || readyUpdate == null || closing || isFinishing()) return;
+        PackageInstaller.Session session = readyUpdate;
+        readyUpdate = null;
+        downloadDialog.dismiss();
+        downloadDialog = null;
+        try {
+            UpdateInstaller.commit(this, session);
+        } catch (RuntimeException error) {
+            session.abandon();
+            showToast("Не удалось начать установку обновления");
+        } finally {
+            session.close();
+        }
     }
 
     private void checkUpdates(boolean explicit) {
@@ -236,15 +287,15 @@ public final class MainActivity extends Activity {
                                          : "Установлена последняя версия");
             return;
         }
-        if (getPreferences(MODE_PRIVATE).getLong(PENDING_UPDATE, 0) > 0) {
+        if (downloadThread != null || readyUpdate != null || awaitingAccess != null) {
             if (explicit) showToast("Обновление уже скачивается");
             return;
         }
         if (!explicit && release.version.equals(promptedVersion)) return;
         promptedVersion = release.version;
         new AlertDialog.Builder(this).setTitle("Доступен LeoHelper " + release.version)
-            .setMessage("Скачать APK с GitHub?")
-            .setPositiveButton("Скачать APK", (dialog, which) -> downloadUpdate(release))
+            .setMessage("Скачать обновление с GitHub и перейти к установке? Анкеты и журнал сохранятся.")
+            .setPositiveButton("Обновить", (dialog, which) -> downloadUpdate(release))
             .setNegativeButton("Позже", null).show();
     }
 
@@ -301,7 +352,15 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == INSTALL_ACCESS && Build.VERSION.SDK_INT >= 26) {
-            if (!getPackageManager().canRequestPackageInstalls()) clearPendingUpdate();
+            ReleaseUpdates.Release release = awaitingAccess;
+            awaitingAccess = null;
+            if (!getPackageManager().canRequestPackageInstalls()) {
+                showToast("Без разрешения Android установка недоступна");
+            } else if (release != null) {
+                downloadUpdate(release);
+            } else {
+                recheckAfterAccess = true;
+            }
             return;
         }
         if (request != SAVE_CSV || result != RESULT_OK || data == null || data.getData() == null) return;
@@ -345,13 +404,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         closing = true;
+        cancelDownload();
         if (helper != null) helper.detach(this);
         if (bound) unbindService(connection);
         panel.destroy();
         super.onDestroy();
     }
 }
-
-
-
-

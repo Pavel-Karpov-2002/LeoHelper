@@ -1,7 +1,6 @@
 package org.leohelper.android;
 
 import android.Manifest;
-import android.app.DownloadManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -12,9 +11,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.net.Uri;
 import android.os.Build;
-import android.os.Environment;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -22,8 +19,13 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
+import java.util.function.IntConsumer;
 
 final class ReleaseUpdates {
     private static final String REPO = "Pavel-Karpov-2002/LeoHelper";
@@ -36,10 +38,14 @@ final class ReleaseUpdates {
     static final class Release {
         final String version;
         final String url;
+        final long size;
+        final String digest;
 
-        Release(String version, String url) {
+        Release(String version, String url, long size, String digest) {
             this.version = version;
             this.url = url;
+            this.size = size;
+            this.digest = digest;
         }
 
         String fileName() { return "LeoHelper-" + version + ".apk"; }
@@ -90,14 +96,14 @@ final class ReleaseUpdates {
             String version = location.substring(prefix.length());
             if (!version.matches(VERSION) || installed == null || !installed.matches(VERSION)
                     || compareVersions(version, installed) <= 0) return null;
-            Release release = new Release(version, DOWNLOAD_BASE + "v" + version + "/LeoHelper-" + version + ".apk");
-            HttpURLConnection asset = (HttpURLConnection) new URL(release.url).openConnection();
+            String url = DOWNLOAD_BASE + "v" + version + "/LeoHelper-" + version + ".apk";
+            HttpURLConnection asset = (HttpURLConnection) new URL(url).openConnection();
             try {
                 asset.setRequestMethod("HEAD");
                 asset.setConnectTimeout(6000);
                 asset.setReadTimeout(6000);
                 if (asset.getResponseCode() != 200) throw new IllegalStateException("Release APK unavailable");
-                return release;
+                return new Release(version, url, asset.getContentLengthLong(), "");
             } finally {
                 asset.disconnect();
             }
@@ -144,7 +150,8 @@ final class ReleaseUpdates {
             JSONObject asset = assets.optJSONObject(i);
             if (asset == null || !expectedFile.equals(asset.optString("name"))
                 || !"uploaded".equals(asset.optString("state")) || asset.optLong("size") <= 0) continue;
-            Release release = new Release(version, asset.optString("browser_download_url"));
+            String digest = asset.isNull("digest") ? "" : asset.optString("digest");
+            Release release = new Release(version, asset.optString("browser_download_url"), asset.optLong("size"), digest);
             if (valid(release)) return release;
         }
         return null;
@@ -185,31 +192,59 @@ final class ReleaseUpdates {
             ? new Notification.Builder(context, CHANNEL) : new Notification.Builder(context);
         notifications.notify(UPDATE_NOTIFICATION, builder.setSmallIcon(R.drawable.leo_notification)
             .setContentTitle("Доступен LeoHelper " + release.version)
-            .setContentText("Нажмите, чтобы скачать APK")
+            .setContentText("Нажмите, чтобы обновить приложение")
             .setContentIntent(open).setAutoCancel(true).build());
         prefs.edit().putString("notifiedVersion", release.version).apply();
     }
 
-    static long download(Context context, Release release) {
-        if (!valid(release)) return -1;
-        Uri uri = Uri.parse(release.url);
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                DownloadManager.Request request = new DownloadManager.Request(uri)
-                    .setTitle(release.fileName()).setMimeType("application/vnd.android.package-archive")
-                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS,
-                        System.currentTimeMillis() + "-" + release.fileName());
-                return context.getSystemService(DownloadManager.class).enqueue(request);
-            } catch (RuntimeException error) {
-                Log.w("LeoHelper", "Could not enqueue update download", error);
+    static void download(Release release, OutputStream output, IntConsumer progress) throws Exception {
+        if (!valid(release)) throw new IOException("Unexpected release URL");
+        HttpURLConnection connection = (HttpURLConnection) new URL(release.url).openConnection();
+        connection.setUseCaches(false);
+        connection.setRequestProperty("User-Agent", "LeoHelper-Android");
+        connection.setRequestProperty("Accept-Encoding", "identity");
+        connection.setConnectTimeout(12000);
+        connection.setReadTimeout(20000);
+        try {
+            if (connection.getResponseCode() != 200 || !"https".equals(connection.getURL().getProtocol())) {
+                throw new IOException("APK unavailable");
+            }
+            long length = connection.getContentLengthLong();
+            if (release.size > 0 && length > 0 && length != release.size) {
+                throw new IOException("APK size mismatch");
+            }
+            try (InputStream input = connection.getInputStream()) {
+                copyApk(input, output, release.size > 0 ? release.size : length, release.digest, progress);
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    static void copyApk(InputStream input, OutputStream output, long size, String digest,
+                        IntConsumer progress) throws Exception {
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        long count = 0;
+        int previous = 0;
+        byte[] buffer = new byte[65536];
+        for (int length; (length = input.read(buffer)) != -1;) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            count += length;
+            if (size > 0 && count > size) throw new IOException("Oversized APK");
+            output.write(buffer, 0, length);
+            sha.update(buffer, 0, length);
+            int percent = size > 0 ? (int) (count * 100 / size) : 0;
+            if (percent > previous) {
+                progress.accept(percent);
+                previous = percent;
             }
         }
-        try {
-            context.startActivity(new Intent(Intent.ACTION_VIEW, uri));
-            return 0;
-        } catch (RuntimeException error) {
-            return -1;
+        if (count == 0 || (size > 0 && count != size)) throw new IOException("Incomplete APK");
+        // The release redirect fallback does not include GitHub's optional asset digest.
+        if (!digest.isEmpty()) {
+            StringBuilder actual = new StringBuilder("sha256:");
+            for (byte b : sha.digest()) actual.append(String.format("%02x", b & 255));
+            if (!digest.equalsIgnoreCase(actual.toString())) throw new IOException("APK digest mismatch");
         }
     }
 }
